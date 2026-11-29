@@ -39,6 +39,12 @@ def smoke(socket):
     def prop(target, fmt):
         return tmux('display-message', '-p', '-t', target, fmt)
 
+    def binding(table, key):
+        return tmux('list-keys', '-T', table, key)
+
+    def reload_config():
+        tmux('source-file', str(ROOT / 'sidebar.conf'))
+
     main = 'alpha:work'
 
     def tree(window=main):
@@ -95,6 +101,8 @@ def smoke(socket):
         tmux('select-pane', '-t', p0, '-T', 'sleep')
         tmux('select-pane', '-t', p1, '-T', 'tail')
         tmux('set', '-g', 'prefix', 'C-q')
+        tmux('set', '-g', 'prefix2', 'C-a')
+        stock_focus = binding('prefix', 'o')
         tmux('set', '-g', '@selection-bg', '#123456')
         tmux('set', '-g', 'tree-mode-selection-style', 'fg=#abcdef,bold,bg=#{@selection-bg}')
         tmux('set', '-g', 'tree-mode-border-style', 'bg=#151617,fg=colour208')
@@ -200,12 +208,12 @@ def smoke(socket):
         # Adapt only the stock Oh My Tmux binding. A different binding must
         # survive reload unchanged.
         tmux('bind-key', '-n', 'C-l', 'display-message', 'custom')
-        binding = tmux('list-keys', '-T', 'root', 'C-l')
-        tmux('source-file', str(ROOT / 'sidebar.conf'))
-        assert tmux('list-keys', '-T', 'root', 'C-l') == binding
+        custom_right = binding('root', 'C-l')
+        reload_config()
+        assert binding('root', 'C-l') == custom_right
         original = "send-keys C-l ; run-shell 'sleep 0.2' ; clear-history"
         tmux('bind-key', '-n', 'C-l', original)
-        tmux('source-file', str(ROOT / 'sidebar.conf'))
+        reload_config()
         os.write(master, b'history\r' * 40 + b'end-history\r')
         until(lambda: capture(editor_pane).splitlines(), lambda lines: 'end-history' in lines, 'scrollback ready')
         type_after_exit(b'\x0c', 'custom')
@@ -217,6 +225,50 @@ def smoke(socket):
         tmux('set', '-pu', '-t', editor_pane, '@pane-is-vim')
         os.write(master, b'\x0c')
         until(lambda: prop(editor_pane, '#{history_size}'), lambda n: n == '0', 'original clear-history outside tree')
+
+        # Reload in the same layout. Auto must find a user's plain pane binding
+        # even though the previous load installed the fallback Ctrl-j.
+        tmux('bind-key', '-n', 'F3', 'select-pane', '-D')
+        tmux('bind-key', 'g', 'set-option', '-g', '@test-old-focus', 'fired')
+        native_down = binding('root', 'F3')
+        custom_focus = binding('prefix', 'g')
+        tmux('set', '-g', '@sidebar-key-focus', 'g')
+        reload_config()
+        assert binding('prefix', 'o') == stock_focus, 'remap did not restore native focus'
+        assert (tmux('show', '-gv', 'prefix'), tmux('show', '-gv', 'prefix2')) == ('C-q', 'C-a')
+        os.write(master, b'\x01g')  # alternate prefix, same prefix table
+        until(lambda: prop('alpha:6', '#{pane_id}'), lambda p: p == editor_side, 'remapped prefix focus')
+        rows = until(lambda: capture(editor_side).splitlines(), lambda lines: len(lines) >= 2, 'rows before F3')
+        tmux('send-keys', '-t', editor_side, '-N', '20', 'Up')
+        until(lambda: highlighted(editor_side), lambda row: row == rows[0], 'first row before F3')
+        os.write(master, b'\x1bOR')  # xterm F3, no prefix
+        until(lambda: highlighted(editor_side), lambda row: row == rows[1], 'detected F3 moves down one row')
+        assert prop('alpha:6', '#{pane_id}') == editor_side
+
+        tmux('set', '-g', '@sidebar-key-down', 'J', ';', 'set', '-g', '@sidebar-key-focus', 'off')
+        reload_config()
+        assert binding('root', 'F3') == native_down, 'remap did not restore select-pane -D'
+        assert binding('prefix', 'g') == custom_focus, 'off did not restore user binding'
+        prefix(b'g')
+        until(lambda: prop(editor_side, '#{@test-old-focus}'), lambda v: v == 'fired', 'restored prefix action')
+        os.write(master, b'\x0c')
+        until(lambda: prop('alpha:6', '#{pane_id}'), lambda p: p == editor_pane, 'leave tree after remap')
+
+        # With no pane below cat, the literal J must reach the application.
+        # With the editor marker it must instead terminate the line (Ctrl-j).
+        os.write(master, b'\redge-J-input\r')
+        until(lambda: capture(editor_pane).splitlines(), lambda lines: 'edge-J-input' in lines, 'literal edge key')
+        tmux('set', '-p', '-t', editor_pane, '@pane-is-vim', '1')
+        os.write(master, b'editor-downJ')
+        until(lambda: capture(editor_pane).splitlines(), lambda lines: 'editor-down' in lines, 'logical editor key')
+        tmux('set', '-g', '@sidebar-key-down', 'off')
+        reload_config()
+        os.write(master, b'off-J-input\r')
+        until(lambda: capture(editor_pane).splitlines(), lambda lines: 'off-J-input' in lines, 'disabled root key')
+        tmux('set', '-pu', '-t', editor_pane, '@pane-is-vim')
+        tmux('unbind-key', '-n', 'F3')
+        tmux('set', '-gu', '@sidebar-key-focus', ';', 'set', '-gu', '@sidebar-key-down')
+        reload_config()
 
         prefix(b'5')
         until(lambda: tmux('list-clients', '-F', '#{window_index}'), lambda n: n == '5', 'return to window 5')
@@ -260,7 +312,7 @@ def smoke(socket):
         all_trees = lambda: tmux('list-panes', '-a', '-f', '#{@sidebar-tree}', '-F', '#{pane_id}')
         until(all_trees, lambda ids: not ids, 'server hide includes other sessions')
         hidden_win = tmux('new-window', '-P', '-F', '#{window_id}', '-t', 'alpha:', '-n', 'hidden')
-        tmux('source-file', str(ROOT / 'sidebar.conf'))
+        reload_config()
         assert not all_trees(), 'reload or new window reopened a globally hidden sidebar'
         tmux('kill-window', '-t', hidden_win)
         tmux('select-window', '-t', main)
@@ -310,13 +362,18 @@ def smoke(socket):
         assert tree('beta:solo') and not prop('beta:solo', '#{@sidebar-tree}')
         side = tree('beta:solo')
         beta_win = prop(side, '#{window_id}')
-        tmux('set-option', '-w', '-t', beta_win, 'automatic-rename-format', 'sidebar-tree')
+        work_pane = prop(beta_win, '#{pane_id}')
+        tmux('select-pane', '-t', work_pane, '-T', 'work-title')
+        tmux('set-option', '-w', '-t', beta_win, 'automatic-rename-format', 'tab:#{pane_current_command}')
+        tmux('source-file', str(ROOT / 'sidebar.conf'))
         tmux('set-option', '-w', '-t', beta_win, 'automatic-rename', 'on')
         prefix(b'o')
         until(lambda: prop(beta_win, '#{pane_id}'), lambda p: p == side, 'sidebar focused in beta')
-        until(lambda: capture(side), lambda s: '└─sidebar-tree' in s.splitlines(), 'singleton uses tab name')
+        until(lambda: prop(side, '#{pane_title}'), lambda title: title == 'work-title', 'work title while browsing')
+        until(lambda: capture(side), lambda s: '└─tab:cat' in s.splitlines(), 'singleton uses work tab name')
+        assert prop(side, '#{E:automatic-rename-format}') == 'tab:cat'
 
-        for session, label in [('alpha', '▾ alpha'), ('beta', '└─sidebar-tree')]:
+        for session, label in [('alpha', '▾ alpha'), ('beta', '└─tab:cat')]:
             old = set(tmux('list-windows', '-t', session, '-F', '#{window_id}').splitlines())
             choose(side, label, None)
             until(lambda: highlighted(side), lambda row: row == label, 'exact row before n')

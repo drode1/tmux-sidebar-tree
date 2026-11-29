@@ -12,7 +12,7 @@ Clone the release into a directory named `tmux-sidebar-tree`:
 
 ```sh
 mkdir -p "$HOME/.config/tmux/plugins"
-git clone --branch 0.1.7 https://github.com/drode1/-tmux-sidebar-tree.git \
+git clone --branch 0.1.8 https://github.com/drode1/-tmux-sidebar-tree.git \
   "$HOME/.config/tmux/plugins/tmux-sidebar-tree"
 ```
 
@@ -33,14 +33,14 @@ Reload from a shell inside tmux. Use the path to the configuration file you edit
 tmux source-file ~/.tmux.conf
 ```
 
-The first load builds `sidebar-tree` locally. Later loads run `make` again, which rebuilds the binary only when needed. You do not need to restart the tmux server. Press `prefix o` to focus the tree.
+The first load builds `sidebar-tree` locally. Later loads run `make` again, which rebuilds the binary only when needed. You do not need to restart the tmux server.
 
 ## Options
 
 | Option | Default | Effect |
 | --- | --- | --- |
 | `@sidebar-auto` | `on` | Open the sidebar when you enter a window without taking focus, unless it was hidden manually. Set to `off` for manual opening. |
-| `@sidebar-visibility-scope` | `server` | `prefix e` opens or hides the tree in every existing window, including detached sessions. `prefix o` also opens it everywhere if hidden. Manual opening works with auto-open off and takes focus only in the invoking window. Set to `window` for independent visibility. |
+| `@sidebar-visibility-scope` | `server` | Toggling the tree changes its visibility in every existing window, including detached sessions. Focusing a hidden tree also opens it everywhere. Manual opening works with auto-open off and takes focus only in the invoking window. Set to `window` for independent visibility. |
 | `@sidebar-width-px` | `450` | Width in pixels, excluding the divider. The plugin rounds to whole columns and uses 8 px per column if tmux has no cell size. |
 | `@sidebar-expand-windows` | `on` | Expand each session to show its windows. |
 | `@sidebar-expand-panes` | `on` | Expand each window to show its panes. This also applies when you expand a session manually. |
@@ -51,18 +51,34 @@ The sidebar follows your tmux theme. The selected row uses `tree-mode-selection-
 
 ## Keys
 
-`prefix` means your tmux prefix (default: `Ctrl-b`).
+For a `prefix` binding, press your tmux prefix (normally `Ctrl-b`), release it, then press the key. The plugin does not change `prefix` or `prefix2`. A `root` binding needs no prefix.
 
-| Keys | Action |
-| --- | --- |
-| `prefix e` | Toggle the tree. Hiding it restores the work pane layout. |
-| `prefix o` | Switch focus between the tree and a work pane. Open the tree if hidden. |
-| `Ctrl-h` in a work pane | In Neovim, use the editor's left-split mapping first. With tmux-aware navigation, the left edge leads to the adjacent tmux pane. In other applications, focus the open tree. If hidden, pass `Ctrl-h` through. `prefix o` focuses the tree directly. Existing `root` bindings take precedence. |
-| `Ctrl-j` / `Ctrl-k` | Move down or up: select a row in the tree, let Neovim handle its splits, or select the adjacent tmux pane. With no pane in that direction, the application receives the key. |
-| `prefix z` | Zoom or restore the focused work pane beside the tree. Does nothing in the tree. Without the sidebar, uses tmux's normal zoom. |
-| `prefix x` | In the tree, ask before closing the selected session, window or pane. Press `y` to confirm. In a work pane, ask before killing that pane. |
+| Option | tmux table | Fallback key | Action |
+| --- | --- | --- | --- |
+| `@sidebar-key-toggle` | `prefix` | `e` | Show or hide the tree. Hiding it restores the work pane layout. |
+| `@sidebar-key-focus` | `prefix` | `o` | Switch focus between the tree and a work pane. Open the tree if hidden. |
+| `@sidebar-key-close` | `prefix` | `x` | Ask before closing the selected tree item or the focused work pane. Press `y` to confirm. |
+| `@sidebar-key-zoom` | `prefix` | `z` | Zoom or restore the focused work pane beside the tree. Without the sidebar, use normal tmux zoom. |
+| `@sidebar-key-left` | `root` | `C-h` | Focus the open tree from a work pane. |
+| `@sidebar-key-down` | `root` | `C-j` | Move down one tree row or to the pane below. |
+| `@sidebar-key-up` | `root` | `C-k` | Move up one tree row or to the pane above. |
+| `@sidebar-key-right` | `root` | `C-l` | Return from the tree to the work pane or move right. |
 
-With the tree focused, use these keys without a prefix:
+All eight options default to `auto`. The plugin first looks for a simple, compatible tmux command already bound in the same table. If it finds none, it tries the fallback key shown above. If that key has an unrelated binding, the plugin leaves it alone and does not bind the action.
+
+Set an option to `off` to disable that plugin binding, or to a tmux key name to assign it explicitly, even if it is already in use. When you change or disable the key and reload, the plugin restores the previous binding unless you have replaced the plugin binding yourself.
+
+For example, place these lines before `run-shell` and reload. Press your prefix followed by `F2` to focus the tree. Press `M-j` (Alt+j) without a prefix to move down. The plugin no longer handles the close key.
+
+```tmux
+set -g @sidebar-key-focus F2
+set -g @sidebar-key-down M-j
+set -g @sidebar-key-close off
+```
+
+In Neovim the four directions send `C-h`, `C-j`, `C-k` and `C-l`, respectively, even if you choose different tmux keys. This lets smart-splits handle editor navigation first. In other applications, if no navigation action applies at an edge, the application receives the key you actually pressed. The stock Oh My Tmux `C-l` still clears scrollback outside Neovim and the tree.
+
+The tree viewer itself handles the following keys when focused. These are not tmux bindings: the eight options above do not remap them.
 
 | Keys | Action |
 | --- | --- |
@@ -70,7 +86,6 @@ With the tree focused, use these keys without a prefix:
 | `→` or `l` | Expand a branch or move to its first child. |
 | `←` or `h` | Collapse a branch or move to its parent. |
 | `Enter` | Switch to the highlighted target. |
-| `Ctrl-l` | Return to the work pane. The plugin preserves custom root bindings and `Any`. It recognizes the stock Oh My Tmux `Ctrl-l`: in Neovim the key goes to the editor, elsewhere the original scrollback-clearing action remains. |
 | `n` | On a session or window row, create a window in that session and switch to it. |
 | `N` | Create a named session and switch to it. `Enter` confirms the name, `Ctrl-c` cancels. |
 | `r` | Refresh the tree. |

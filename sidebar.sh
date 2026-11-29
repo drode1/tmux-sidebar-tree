@@ -5,6 +5,17 @@ action=$1 socket=$2
 dir=${0%/*}
 t() { tmux -S "$socket" "$@"; }
 
+# Evaluate the user's naming format against the work pane, not the viewer.
+# Keep window overrides separate from the server-wide default.
+work_name() {
+    scope=$1; shift
+    fmt=$(t show-options -wqv "$@" automatic-rename-format)
+    [ -n "$fmt" ] || return 0
+    base="@sidebar-$scope-name"
+    wrapper="#{?@sidebar-tree,#{?#{P:#{?pane_last,1,}},#{P:#{?pane_last,#{E:$base},}},#{window_name}},#{E:$base}}"
+    [ "$fmt" = "$wrapper" ] || t set-option -w "$@" "$base" "$fmt" ';' set-option -w "$@" automatic-rename-format "$wrapper"
+}
+
 notify() {
     for pid in $(t list-panes -a -f '#{&&:#{window_active_clients},#{&&:#{@sidebar-ready},#{==:#{pane_current_command},sidebar-tree}}}' -F '#{pane_pid}' | sort -u); do
         kill -USR1 "$pid" 2>/dev/null || :
@@ -14,26 +25,8 @@ notify() {
 case $action in
     notify) notify; exit 0 ;;
     reload)
-        # У tmux нет таблицы root на уровне pane. Не подменять пользовательскую
-        # привязку (включая Any). Для штатного C-l Oh My Tmux сохраняем его действие вне редактора.
-        if ! t list-keys -T root Any >/dev/null 2>&1; then
-            if ! t list-keys -T root C-h >/dev/null 2>&1; then
-                t bind-key -n C-h if-shell -F '#{?@sidebar-tree,0,#{P:#{?@sidebar-tree,1,}}}' "run-shell -C '#{E:@sidebar-enter}'" 'send-keys C-h'
-            fi
-            if ! t list-keys -T root C-j >/dev/null 2>&1; then
-                t bind-key -n C-j run-shell -C '#{E:@sidebar-down}'
-            fi
-            if ! t list-keys -T root C-k >/dev/null 2>&1; then
-                t bind-key -n C-k run-shell -C '#{E:@sidebar-up}'
-            fi
-            right=$(t list-keys -T root C-l 2>/dev/null) || right=
-            case ${right#*root C-l } in
-                '') t bind-key -n C-l if-shell -F '#{@sidebar-tree}' "run-shell -C '#{E:@sidebar-leave}'" 'send-keys C-l' ;;
-                'send-keys C-l \; run-shell "sleep 0.2" \; clear-history')
-                    t bind-key -n C-l if-shell -F '#{@sidebar-tree}' "run-shell -C '#{E:@sidebar-leave}'" \
-                        "if-shell -F '#{E:@sidebar-in-editor}' { send-keys C-l } { send-keys C-l ; run-shell 'sleep 0.2' ; clear-history }" ;;
-            esac
-        fi
+        sh "$dir/keys.sh" "$socket"
+        work_name default -g
         if [ "$(t show-options -gv @sidebar-visibility-scope)" = window ]; then
             t set-option -gu @sidebar-server-hidden
         fi
@@ -199,6 +192,7 @@ if [ ! -x "$dir/sidebar-tree" ]; then
     exit 1
 fi
 if [ -z "$tree" ]; then
+    work_name window -t "$window"
     tree=$(t split-window -bdhf -l "$width" -t "$window" -P -F '#{pane_id}' '')
     t set-option -p -t "$tree" @sidebar-tree tree \; set-option -wu -t "$window" @sidebar-hidden
 fi
@@ -209,6 +203,10 @@ if [ -z "$(t display -pt "$tree" '#{pane_pid}')" ]; then
 fi
 case $action in
     update)
+        work_name window -t "$window"
+        if [ "$active" = 1 ]; then
+            t select-pane -t "$tree" -T '#{P:#{?pane_last,#{pane_title},}}'
+        fi
         if [ "$(t display -pt "$tree" '#{pane_width}')" != "$width" ]; then
             t resize-pane -t "$tree" -x "$width"
             sh "$dir/view.sh" resize "$socket" "$window"
