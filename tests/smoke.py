@@ -131,6 +131,44 @@ def smoke(socket):
         tmux('send-keys', '-t', side, 'r')
         until(lambda: tmux('capture-pane', '-ep', '-t', side), lambda s: '38;2;18;58;188m' in s,
               'theme refresh without restarting the pane')
+
+        # Window flags are still set when tmux's sound and message actions are off.
+        # Emit real output from a detached session, outside the visible window.
+        target = 'beta:solo'
+        tmux('set', '-t', 'beta', 'bell-action', 'none', ';', 'set', '-t', 'beta', 'activity-action', 'none')
+        tmux('set', '-w', '-t', target, 'monitor-bell', 'off', ';',
+             'set', '-w', '-t', target, 'monitor-activity', 'off', ';',
+             'set', '-w', '-t', target, 'window-status-bell-style', 'blink, fg=#ffad14,bg=#571024', ';',
+             'set', '-w', '-t', target, 'window-status-activity-style', 'fg=#13aaff')
+
+        def solo_alert(suffix, *colours, blink=False):
+            def row():
+                return next((line for line in tmux('capture-pane', '-ep', '-t', side).splitlines()
+                             if 'solo' in line), '')
+            text = '└─solo' + suffix
+            painted = until(row, lambda s: re.sub(r'\x1b\[[0-9;]*m', '', s).rstrip() == text, text)
+            assert ('\x1b[5m' in painted) == blink, repr(painted)
+            assert all(code in painted for code in colours), repr(painted)
+
+        bell_colours = ('38;2;255;173;20m', '48;2;87;16;36m')
+        with open(prop(target, '#{pane_tty}'), 'wb', buffering=0) as terminal:
+            terminal.write(b'\x07alerts disabled')
+            until(lambda: capture(target), lambda s: 'alerts disabled' in s, 'background output delivered')
+            assert prop(target, '#{window_bell_flag}#{window_activity_flag}') == '00'
+            solo_alert('')
+            tmux('set', '-w', '-t', target, 'monitor-bell', 'on')
+            terminal.write(b'\x07')
+            solo_alert(' !', *bell_colours, blink=True)
+            tmux('kill-session', '-C', '-t', 'beta')
+            solo_alert('')
+            tmux('set', '-w', '-t', target, 'monitor-activity', 'on')
+            terminal.write(b'\rbackground activity')
+            solo_alert(' #', '38;2;19;170;255m')
+            terminal.write(b'\x07')
+            solo_alert(' #!', *bell_colours, blink=True)
+        tmux('set', '-w', '-t', target, 'monitor-activity', 'off', ';', 'kill-session', '-C', '-t', 'beta')
+        solo_alert('')
+
         decorated = '\ue0b0 工作'
         tmux('rename-window', '-t', 'beta:solo', decorated)
         until(lambda: capture(side), lambda s: '└─' + decorated in s.splitlines(), 'wide window label')

@@ -12,7 +12,7 @@
 
 ```sh
 mkdir -p "$HOME/.config/tmux/plugins"
-git clone --branch 0.1.9 https://github.com/drode1/-tmux-sidebar-tree.git \
+git clone --branch 0.1.10 https://github.com/drode1/-tmux-sidebar-tree.git \
   "$HOME/.config/tmux/plugins/tmux-sidebar-tree"
 ```
 
@@ -48,6 +48,8 @@ tmux source-file ~/.tmux.conf
 Настройки раскрытия задают начальное состояние дерева. После их изменения перечитайте конфигурацию и откройте дерево заново. Если в окне одна рабочая панель, выберите строку самого окна. Если рабочих панелей две или больше, у каждой будет своя строка под окном. Боковое дерево не считается рабочей панелью.
 
 Цвета берутся из tmux, отдельная тема не нужна. Для выделенной строки используется `tree-mode-selection-style`, для фона и линий дерева - `tree-mode-border-style`, для окон - цвет текста `window-status-style`. Сессии и панели используют `themegreen` и `themelightgrey` из активной палитры. После изменения темы нажмите `r` в дереве.
+
+На строках окон в течение секунды появляются отметки tmux: `!` для bell и `#` для activity. Отметки зависят от `monitor-bell` и `monitor-activity` и исчезают, когда tmux сбрасывает флаги. Для строк используются `window-status-bell-style` и `window-status-activity-style`, включая `blink` в терминалах, которые поддерживают мигание. Sidebar не меняет настройки звука и сообщений tmux.
 
 ## Клавиши
 

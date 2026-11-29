@@ -24,6 +24,7 @@ struct key { long s, w, p; };
 struct pane {
     struct key key;
     char *session, *window, *index, *command;
+    char *alert_marks, *alert_style;
     int score; /* active window, then active pane, then last working pane */
     bool auto_name;
 };
@@ -133,8 +134,23 @@ static bool succeeded(pid_t pid)
    colours to SGR. Only generated SGR, never raw option text, reaches paint. */
 #define COLOUR(sgr, component, option) \
     "#{c" sgr ":#{s|^.*" component "=([^, ]+).*$|\\1|:#{E:" option "}}}"
-#define SELECTION "tree-mode-selection-style"
-#define ATTR(name, code) "#{?#{m/r:(^|#,)" name "(#,|$),#{E:" SELECTION "}},\033[" code "m,}"
+#define ATTR(option, name, code) \
+    "#{?#{m/ri:(^|[#, ])(" name ")([#, ]|$),#{E:" option "}},\033[" code "m,}"
+#define STYLE(option) \
+    COLOUR("f", "fg", option) COLOUR("b", "bg", option) \
+    ATTR(option, "bold|bright", "1") ATTR(option, "dim", "2") \
+    ATTR(option, "italics", "3") ATTR(option, "underscore", "4") \
+    ATTR(option, "blink", "5") ATTR(option, "reverse", "7") \
+    ATTR(option, "hidden", "8") ATTR(option, "strikethrough", "9") \
+    ATTR(option, "overline", "53")
+#define BELL_STYLE "window-status-bell-style"
+#define ACTIVITY_STYLE "window-status-activity-style"
+#define ALERT_MARKS "#{?window_activity_flag,##,}#{?window_bell_flag,!,}"
+/* Match the status line's priority: a non-default bell style wins. */
+#define ALERT_STYLE \
+    "#{?#{&&:#{window_bell_flag},#{!=:#{E:" BELL_STYLE "},default}}," \
+    STYLE(BELL_STYLE) ",#{?window_activity_flag," STYLE(ACTIVITY_STYLE) ",}}"
+
 static bool snapshot(bool announce)
 {
     int fds[2];
@@ -152,9 +168,7 @@ static bool snapshot(bool announce)
                COLOUR("b", "bg", "tree-mode-border-style") "\t"
                COLOUR("f", "fg", "tree-mode-border-style") "\t#{cf:themegreen}\t"
                COLOUR("f", "fg", "window-status-style") "\t#{cf:themelightgrey}\t"
-               COLOUR("f", "fg", SELECTION) COLOUR("b", "bg", SELECTION)
-               ATTR("bold", "1") ATTR("dim", "2") ATTR("italics", "3")
-               ATTR("underscore", "4") ATTR("reverse", "7");
+               STYLE("tree-mode-selection-style");
     /* Consume the activation in the same tmux queue as the snapshot. Ordinary
        refreshes (renames, layout changes) must not move a manually placed cursor. */
     cmd[n++] = ";"; cmd[n++] = "set-option"; cmd[n++] = "-wqu"; cmd[n++] = "-t";
@@ -163,7 +177,8 @@ static bool snapshot(bool announce)
     cmd[n++] = "-f"; cmd[n++] = "#{?@sidebar-tree,0,1}";
     cmd[n++] = "-F";
     cmd[n++] = "#{session_id}\t#{window_id}\t#{pane_id}\t#{window_active}#{pane_active}#{pane_last}#{automatic-rename}"
-               "\t" LABEL("session_name") "\t" LABEL("window_name") "\t#{pane_index}\t" LABEL("pane_current_command");
+               "\t" LABEL("session_name") "\t" LABEL("window_name") "\t#{pane_index}\t" LABEL("pane_current_command")
+               "\t" ALERT_MARKS "\t" ALERT_STYLE;
     cmd[n] = NULL;
     pid_t pid = start(cmd, fds[1], fds[0]);
     close(fds[1]);
@@ -190,7 +205,7 @@ static bool load(bool announce, long *visit_session)
     npanes = 0;
     if (!snapshot(announce)) return false;
     char *save, *line = strtok_r(data, "\n", &save);
-    char *f[8];
+    char *f[10];
     if (!line || !fields(line, f, 5)) return false;
     source = (struct key){object_id(f[0], '$'), object_id(f[1], '@'), -1};
     if (source.s < 0 || source.w < 0) return false;
@@ -200,13 +215,14 @@ static bool load(bool announce, long *visit_session)
     line = strtok_r(NULL, "\n", &save);
     if (!line || !fields(line, palette, NCOLOURS)) return false;
     while ((line = strtok_r(NULL, "\n", &save))) {
-        if (!fields(line, f, 8)) return false;
+        if (!fields(line, f, 10)) return false;
         if (!strcmp(f[2], self)) continue; /* split-window can precede the marker. */
         struct key key = {object_id(f[0], '$'), object_id(f[1], '@'), object_id(f[2], '%')};
         if (key.s < 0 || key.w < 0 || key.p < 0 || strlen(f[3]) != 4) return false;
         int score = 4 * (f[3][0] == '1') + 2 * (f[3][1] == '1') + (f[3][2] == '1');
         panes = reserve(panes, &pane_cap, npanes + 1, sizeof *panes);
-        panes[npanes++] = (struct pane){key, f[4], f[5], f[6], f[7], score, f[3][3] == '1'};
+        panes[npanes++] = (struct pane){key, f[4], f[5], f[6], f[7], f[8], f[9],
+                                       score, f[3][3] == '1'};
     }
     return true;
 }
@@ -368,7 +384,15 @@ static void paint(void)
             enum colour_role role = r.key.w < 0 ? SESSION_FG : r.key.p < 0 ? WINDOW_FG : PANE_FG;
             fputs(*palette[role] ? palette[role] : "\033[39m", stdout);
         }
-        label(*text ? text : "?", space);
+        if (r.key.w >= 0 && r.key.p < 0 && *p->alert_marks) {
+            /* Leave room for the marks even when the window name is clipped. */
+            fputs(p->alert_style, stdout);
+            int used = label(*text ? text : "?", space - (int)strlen(p->alert_marks) - 1);
+            if (used) used += label(" ", space - used);
+            label(p->alert_marks, space - used);
+        } else {
+            label(*text ? text : "?", space);
+        }
     }
     if (nrows - top < (size_t)LINES)
         printf("\033[%zu;1H\033[0m%s\033[J", nrows - top + 1, palette[BACKGROUND]);

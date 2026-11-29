@@ -12,7 +12,7 @@ Clone the release into a directory named `tmux-sidebar-tree`:
 
 ```sh
 mkdir -p "$HOME/.config/tmux/plugins"
-git clone --branch 0.1.9 https://github.com/drode1/-tmux-sidebar-tree.git \
+git clone --branch 0.1.10 https://github.com/drode1/-tmux-sidebar-tree.git \
   "$HOME/.config/tmux/plugins/tmux-sidebar-tree"
 ```
 
@@ -48,6 +48,8 @@ The first load builds `sidebar-tree` locally. Later loads run `make` again, whic
 The expansion options set the initial state. After changing them, reload the configuration and reopen the tree. A window with one work pane has no pane rows: select the window itself. A window with two or more work panes lists them as children. The sidebar does not count as a work pane.
 
 The sidebar follows your tmux theme. The selected row uses `tree-mode-selection-style`, the background and branch lines use `tree-mode-border-style`, and window labels use the foreground of `window-status-style`. Sessions and panes use `themegreen` and `themelightgrey` from the active palette. Press `r` in the tree to apply a theme change.
+
+Window rows show tmux's pending bell (`!`) and activity (`#`) flags within a second. The flags follow `monitor-bell` and `monitor-activity` and clear when tmux clears them. The rows use `window-status-bell-style` and `window-status-activity-style`, including `blink` on terminals that support it. The sidebar leaves tmux's sound and message settings unchanged.
 
 ## Keys
 
