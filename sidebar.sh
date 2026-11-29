@@ -15,9 +15,14 @@ case $action in
     notify) notify; exit 0 ;;
     reload)
         # У tmux нет таблицы root на уровне pane. Не подменять пользовательскую
-        # привязку (включая Any). Свободный C-l вне дерева передаётся приложению.
-        if ! t list-keys -T root C-l >/dev/null 2>&1 && ! t list-keys -T root Any >/dev/null 2>&1; then
-            t bind-key -n C-l if-shell -F '#{@sidebar-tree}' "run-shell -C '#{E:@sidebar-leave}'" 'send-keys C-l'
+        # привязку (включая Any). Без открытого дерева клавиши идут приложению.
+        if ! t list-keys -T root Any >/dev/null 2>&1; then
+            if ! t list-keys -T root C-h >/dev/null 2>&1; then
+                t bind-key -n C-h if-shell -F '#{?@sidebar-tree,0,#{P:#{?@sidebar-tree,1,}}}' "run-shell -C '#{E:@sidebar-enter}'" 'send-keys C-h'
+            fi
+            if ! t list-keys -T root C-l >/dev/null 2>&1; then
+                t bind-key -n C-l if-shell -F '#{@sidebar-tree}' "run-shell -C '#{E:@sidebar-leave}'" 'send-keys C-l'
+            fi
         fi
         if [ "$(t show-options -gv @sidebar-visibility-scope)" = window ]; then
             t set-option -gu @sidebar-server-hidden

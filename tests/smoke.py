@@ -148,6 +148,11 @@ def smoke(socket):
             for target in (p1, side, p1):
                 prefix(b'o')
                 until(lambda: prop(main, '#{pane_id}'), lambda p: p == target, 'focus without layout lock')
+            os.write(master, b'\x08\x1b[D')
+            until(lambda: capture(side), lambda s: '▸ work' in s, 'Ctrl-h and first Left reach the tree')
+            assert prop(main, '#{pane_id}') == side
+            os.write(master, b'\x1b[C\x0c')
+            until(lambda: prop(main, '#{pane_id}'), lambda p: p == p1, 'Ctrl-l returns to the same pane')
         finally:
             tmux('wait-for', '-U', lock)
 
@@ -173,7 +178,7 @@ def smoke(socket):
         def type_after_exit(keys, word):
             tmux('wait-for', '-L', editor_lock)
             try:
-                prefix(b'o')
+                os.write(master, b'\x08')
                 until(lambda: prop('alpha:6', '#{pane_id}'), lambda p: p == editor_side, 'enter editor sidebar')
                 os.write(master, keys + word.encode() + b'\r')
                 until(lambda: capture(editor_pane).splitlines(), lambda lines: word in lines, 'typed ' + word)
