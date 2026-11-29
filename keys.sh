@@ -92,7 +92,7 @@ for mode in explicit auto; do
             prefix) cmd=$(command_of sidebar-actions "$fallback") ;;
             root) cmd="run-shell -C '#{E:@sidebar-$action}'"
                 if [ "$action" = right ] && [ "$(command_of root "$key")" = "$stock_clear" ]; then
-                    cmd="if-shell -F '#{@sidebar-tree}' { run-shell -C '#{E:@sidebar-leave}' } { if-shell -F '#{E:@sidebar-in-editor}' { send-keys C-l } { send-keys C-l ; run-shell 'sleep 0.2' ; clear-history } }"
+                    cmd="if-shell -F '#{&&:#{pane_at_right},#{&&:#{!:#{@sidebar-tree}},#{!:#{E:@sidebar-in-editor}}}}' { send-keys C-l ; run-shell 'sleep 0.2' ; clear-history } { $cmd }"
                 fi ;;
         esac
         t bind-key -T "$table" -- "$key" "$cmd"

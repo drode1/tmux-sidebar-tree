@@ -61,10 +61,10 @@ For a `prefix` binding, press your tmux prefix (normally `Ctrl-b`), release it, 
 | `@sidebar-key-focus` | `prefix` | `o` | Switch focus between the tree and a work pane. Open the tree if hidden. |
 | `@sidebar-key-close` | `prefix` | `x` | Ask before closing the selected tree item or the focused work pane. Press `y` to confirm. |
 | `@sidebar-key-zoom` | `prefix` | `z` | Zoom or restore the focused work pane beside the tree. Without the sidebar, use normal tmux zoom. |
-| `@sidebar-key-left` | `root` | `C-h` | Focus the open tree from a work pane. |
+| `@sidebar-key-left` | `root` | `C-h` | Move to the adjacent pane on the left, including the tree. |
 | `@sidebar-key-down` | `root` | `C-j` | Move down one tree row or to the pane below. |
 | `@sidebar-key-up` | `root` | `C-k` | Move up one tree row or to the pane above. |
-| `@sidebar-key-right` | `root` | `C-l` | Return from the tree to the work pane or move right. |
+| `@sidebar-key-right` | `root` | `C-l` | Move to the adjacent pane on the right. From the tree, return to the visible work pane if it is zoomed. |
 
 All eight options default to `auto`. The plugin first looks for a simple, compatible tmux command already bound in the same table. If it finds none, it tries the fallback key shown above. If that key has an unrelated binding, the plugin leaves it alone and does not bind the action.
 
@@ -78,7 +78,7 @@ set -g @sidebar-key-down M-j
 set -g @sidebar-key-close off
 ```
 
-In Neovim the four directions send `C-h`, `C-j`, `C-k` and `C-l`, respectively, even if you choose different tmux keys. This lets smart-splits handle editor navigation first. In other applications, if no navigation action applies at an edge, the application receives the key you actually pressed. The stock Oh My Tmux `C-l` still clears scrollback outside Neovim and the tree.
+In Neovim the four directions send `C-h`, `C-j`, `C-k` and `C-l`, respectively, even if you choose different tmux keys. This lets smart-splits handle editor navigation first. In other applications, if no navigation action applies at an edge, the application receives the key you actually pressed. The stock Oh My Tmux `C-l` still clears scrollback at the right edge outside Neovim.
 
 The tree viewer itself handles the following keys when focused. These are not tmux bindings: the eight options above do not remap them.
 

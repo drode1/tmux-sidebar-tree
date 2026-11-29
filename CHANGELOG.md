@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Исправил переходы по `Ctrl-h` и `Ctrl-l`: теперь они ведут в соседнюю панель, а не сразу в дерево или в последнюю рабочую панель.
+
 ## [0.1.10]
 
 - Добавил отметки bell и activity на вкладках sidebar по флагам tmux. Вкладки учитывают `window-status-bell-style` и `window-status-activity-style`, включая `blink`.

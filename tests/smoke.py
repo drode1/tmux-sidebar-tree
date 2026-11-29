@@ -264,6 +264,22 @@ def smoke(socket):
         os.write(master, b'\x0c')
         until(lambda: prop(editor_pane, '#{history_size}'), lambda n: n == '0', 'original clear-history outside tree')
 
+        # Three work panes in one row. The stock Oh My Tmux binding must
+        # navigate too, and prefix-o makes the rightmost pane the last pane.
+        middle = tmux('split-window', '-hP', '-F', '#{pane_id}', '-t', editor_pane, '/bin/sleep', '120')
+        right = tmux('split-window', '-hP', '-F', '#{pane_id}', '-t', middle, '/bin/sleep', '120')
+        for keys, pane, label in (
+            (b'\x08', middle, 'Ctrl-h selects the adjacent work pane'),
+            (b'\x0c', right, 'Ctrl-l selects the adjacent work pane'),
+            (b'\x11o', editor_side, 'prefix-o still focuses the tree directly'),
+            (b'\x0c', editor_pane, 'Ctrl-l selects the pane beside the tree, not the last pane'),
+            (b'\x08', editor_side, 'Ctrl-h enters the tree from its neighbour'),
+            (b'\x0c', editor_pane, 'Ctrl-l leaves the tree for its neighbour'),
+        ):
+            os.write(master, keys)
+            until(lambda: prop('alpha:6', '#{pane_id}'), lambda p: p == pane, label)
+        tmux('kill-pane', '-t', right, ';', 'kill-pane', '-t', middle)
+
         # Reload in the same layout. Auto must find a user's plain pane binding
         # even though the previous load installed the fallback Ctrl-j.
         tmux('bind-key', '-n', 'F3', 'select-pane', '-D')
@@ -327,8 +343,8 @@ def smoke(socket):
         until(lambda: prop(main, '#{@test-barrier}'), lambda v: v == '1', 'processed tree zoom key')
         assert prop(main, '#{pane_id} #{@sidebar-view-pane} #{window_zoomed_flag}') == f'{side} {p1} 0'
         assert prop(side, geom) == tree_geometry
-        prefix(b'o')
-        until(lambda: prop(main, '#{pane_id}'), lambda p: p == p1, 'return to zoomed work pane')
+        os.write(master, b'\x0c')
+        until(lambda: prop(main, '#{pane_id}'), lambda p: p == p1, 'Ctrl-l returns to the zoomed work pane')
         prefix(b'z')
         until(lambda: prop(p1, geom), lambda v: v == work_geometry, 'restore work area')
         assert prop(side, geom) == tree_geometry
