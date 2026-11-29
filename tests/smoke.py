@@ -145,6 +145,11 @@ def smoke(socket):
             print(f'Focus to first visible navigation (PTY): {(time.monotonic() - start)*1000:.0f} ms')
             os.write(master, b'\x1b[C')
             until(lambda: capture(side), lambda s: 'tail' in s, 'unfold window')
+            selected = highlighted(side)
+            os.write(master, b'\x0a')
+            until(lambda: highlighted(side), lambda row: row and row != selected, 'Ctrl-j moves down in the sidebar')
+            os.write(master, b'\x0b')
+            until(lambda: highlighted(side), lambda row: row == selected, 'Ctrl-k moves back up in the sidebar')
             for target in (p1, side, p1):
                 prefix(b'o')
                 until(lambda: prop(main, '#{pane_id}'), lambda p: p == target, 'focus without layout lock')
@@ -153,6 +158,10 @@ def smoke(socket):
             assert prop(main, '#{pane_id}') == side
             os.write(master, b'\x1b[C\x0c')
             until(lambda: prop(main, '#{pane_id}'), lambda p: p == p1, 'Ctrl-l returns to the same pane')
+            os.write(master, b'\x0b')
+            until(lambda: prop(main, '#{pane_id}'), lambda p: p == p0, 'Ctrl-k selects upper tmux pane')
+            os.write(master, b'\x0a')
+            until(lambda: prop(main, '#{pane_id}'), lambda p: p == p1, 'Ctrl-j selects lower tmux pane')
         finally:
             tmux('wait-for', '-U', lock)
 
@@ -188,19 +197,24 @@ def smoke(socket):
         type_after_exit(b'\x0c', 'generic')
         type_after_exit(b'\x11o', 'prefix')
 
-        # A pre-existing Oh my tmux binding belongs to the user, even after a
-        # plugin reload. Its conditional integration runs the original actions
-        # outside the tree and bypasses *all* of them inside.
-        original = "send-keys C-l ; run-shell 'sleep 0.2' ; clear-history"
-        tmux('bind-key', '-n', 'C-l', original)
+        # Adapt only the stock Oh My Tmux binding. A different binding must
+        # survive reload unchanged.
+        tmux('bind-key', '-n', 'C-l', 'display-message', 'custom')
         binding = tmux('list-keys', '-T', 'root', 'C-l')
         tmux('source-file', str(ROOT / 'sidebar.conf'))
         assert tmux('list-keys', '-T', 'root', 'C-l') == binding
-        tmux('bind-key', '-n', 'C-l', "if-shell -F '#{@sidebar-tree}' { run-shell -C '#{E:@sidebar-leave}' } { " + original + " }")
+        original = "send-keys C-l ; run-shell 'sleep 0.2' ; clear-history"
+        tmux('bind-key', '-n', 'C-l', original)
+        tmux('source-file', str(ROOT / 'sidebar.conf'))
         os.write(master, b'history\r' * 40 + b'end-history\r')
         until(lambda: capture(editor_pane).splitlines(), lambda lines: 'end-history' in lines, 'scrollback ready')
         type_after_exit(b'\x0c', 'custom')
         assert int(prop(editor_pane, '#{history_size}')) > 0, 'tree exit cleared working history'
+        tmux('set', '-p', '-t', editor_pane, '@pane-is-vim', '1')
+        os.write(master, b'\x0ceditor-input\r')
+        until(lambda: capture(editor_pane), lambda text: 'editor-input' in text, 'editor receives Ctrl-l and input')
+        assert int(prop(editor_pane, '#{history_size}')) > 0, 'Ctrl-l cleared editor history'
+        tmux('set', '-pu', '-t', editor_pane, '@pane-is-vim')
         os.write(master, b'\x0c')
         until(lambda: prop(editor_pane, '#{history_size}'), lambda n: n == '0', 'original clear-history outside tree')
 

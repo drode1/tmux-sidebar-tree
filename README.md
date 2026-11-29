@@ -12,7 +12,7 @@ Clone the release into a directory named `tmux-sidebar-tree`:
 
 ```sh
 mkdir -p "$HOME/.config/tmux/plugins"
-git clone --branch 0.1.6 https://github.com/drode1/-tmux-sidebar-tree.git \
+git clone --branch 0.1.7 https://github.com/drode1/-tmux-sidebar-tree.git \
   "$HOME/.config/tmux/plugins/tmux-sidebar-tree"
 ```
 
@@ -58,6 +58,7 @@ The sidebar follows your tmux theme. The selected row uses `tree-mode-selection-
 | `prefix e` | Toggle the tree. Hiding it restores the work pane layout. |
 | `prefix o` | Switch focus between the tree and a work pane. Open the tree if hidden. |
 | `Ctrl-h` in a work pane | In Neovim, use the editor's left-split mapping first. With tmux-aware navigation, the left edge leads to the adjacent tmux pane. In other applications, focus the open tree. If hidden, pass `Ctrl-h` through. `prefix o` focuses the tree directly. Existing `root` bindings take precedence. |
+| `Ctrl-j` / `Ctrl-k` | Move down or up: select a row in the tree, let Neovim handle its splits, or select the adjacent tmux pane. With no pane in that direction, the application receives the key. |
 | `prefix z` | Zoom or restore the focused work pane beside the tree. Does nothing in the tree. Without the sidebar, uses tmux's normal zoom. |
 | `prefix x` | In the tree, ask before closing the selected session, window or pane. Press `y` to confirm. In a work pane, ask before killing that pane. |
 
@@ -69,7 +70,7 @@ With the tree focused, use these keys without a prefix:
 | `→` or `l` | Expand a branch or move to its first child. |
 | `←` or `h` | Collapse a branch or move to its parent. |
 | `Enter` | Switch to the highlighted target. |
-| `Ctrl-l` | Return to the work pane. If your tmux configuration already handles `Ctrl-l` or `Any` in the `root` key table, the plugin preserves that binding. Use `prefix o` instead. |
+| `Ctrl-l` | Return to the work pane. The plugin preserves custom root bindings and `Any`. It recognizes the stock Oh My Tmux `Ctrl-l`: in Neovim the key goes to the editor, elsewhere the original scrollback-clearing action remains. |
 | `n` | On a session or window row, create a window in that session and switch to it. |
 | `N` | Create a named session and switch to it. `Enter` confirms the name, `Ctrl-c` cancels. |
 | `r` | Refresh the tree. |
