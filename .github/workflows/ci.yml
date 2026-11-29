@@ -65,7 +65,7 @@ jobs:
           fi
 
   release:
-    name: Publish release
+    name: Publish GitHub release
     needs: validate
     if: github.server_url == 'https://github.com' && github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
     runs-on: ubuntu-latest
@@ -81,3 +81,24 @@ jobs:
           test "$sha" = "$GITHUB_SHA"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+
+  forgejo-release:
+    name: Publish Forgejo releases
+    needs: validate
+    if: github.server_url != 'https://github.com' && github.event_name == 'push' && !github.event.deleted && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    runs-on: ubuntu-latest
+    container: node:24-bookworm
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the validated commit and tags
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Publish missing releases for existing version tags
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+        run: node .github/scripts/forgejo-releases.mjs

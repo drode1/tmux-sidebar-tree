@@ -75,7 +75,7 @@ With the tree focused, use these keys without a prefix:
 
 ## Releases
 
-Releases are published on [GitHub Releases](https://github.com/drode1/-tmux-sidebar-tree/releases) when a version tag is pushed. The first public release is `0.1.1`. To install a different release, use its exact tag with `git clone --branch`.
+Forgejo and the [GitHub mirror](https://github.com/drode1/-tmux-sidebar-tree/releases) publish releases after CI passes. A tag must be `X.Y.Z` and match `VERSION` at the tagged commit. A push to `main` also restores missing Forgejo releases for version tags in that branch's history. Existing releases and tags are left unchanged.
 
 ## License
 
