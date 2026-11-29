@@ -363,6 +363,10 @@ def smoke(socket):
         side = tree('beta:solo')
         beta_win = prop(side, '#{window_id}')
         work_pane = prop(beta_win, '#{pane_id}')
+        # A single tmux shell-command may leave sh in the foreground on Linux.
+        # The source of the name matters, not the executable reported by the OS.
+        work_tab = 'tab:' + prop(work_pane, '#{pane_current_command}')
+        assert work_tab != 'tab:' + prop(side, '#{pane_current_command}')
         tmux('select-pane', '-t', work_pane, '-T', 'work-title')
         tmux('set-option', '-w', '-t', beta_win, 'automatic-rename-format', 'tab:#{pane_current_command}')
         tmux('source-file', str(ROOT / 'sidebar.conf'))
@@ -370,10 +374,10 @@ def smoke(socket):
         prefix(b'o')
         until(lambda: prop(beta_win, '#{pane_id}'), lambda p: p == side, 'sidebar focused in beta')
         until(lambda: prop(side, '#{pane_title}'), lambda title: title == 'work-title', 'work title while browsing')
-        until(lambda: capture(side), lambda s: '└─tab:cat' in s.splitlines(), 'singleton uses work tab name')
-        assert prop(side, '#{E:automatic-rename-format}') == 'tab:cat'
+        until(lambda: capture(side), lambda s: '└─' + work_tab in s.splitlines(), 'singleton uses work tab name')
+        assert prop(side, '#{E:automatic-rename-format}') == work_tab
 
-        for session, label in [('alpha', '▾ alpha'), ('beta', '└─tab:cat')]:
+        for session, label in [('alpha', '▾ alpha'), ('beta', '└─' + work_tab)]:
             old = set(tmux('list-windows', '-t', session, '-F', '#{window_id}').splitlines())
             choose(side, label, None)
             until(lambda: highlighted(side), lambda row: row == label, 'exact row before n')
