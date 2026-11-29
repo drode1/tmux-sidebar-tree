@@ -12,7 +12,7 @@ Clone the release into a directory named `tmux-sidebar-tree`:
 
 ```sh
 mkdir -p "$HOME/.config/tmux/plugins"
-git clone --branch 0.1.5 https://github.com/drode1/-tmux-sidebar-tree.git \
+git clone --branch 0.1.6 https://github.com/drode1/-tmux-sidebar-tree.git \
   "$HOME/.config/tmux/plugins/tmux-sidebar-tree"
 ```
 
@@ -57,7 +57,7 @@ The sidebar follows your tmux theme. The selected row uses `tree-mode-selection-
 | --- | --- |
 | `prefix e` | Toggle the tree. Hiding it restores the work pane layout. |
 | `prefix o` | Switch focus between the tree and a work pane. Open the tree if hidden. |
-| `Ctrl-h` in a work pane | Focus the open tree without a prefix. If the tree is hidden, the application receives `Ctrl-h`. Existing `root` bindings for `Ctrl-h` or `Any` take precedence. |
+| `Ctrl-h` in a work pane | In Neovim, use the editor's left-split mapping first. With tmux-aware navigation, the left edge leads to the adjacent tmux pane. In other applications, focus the open tree. If hidden, pass `Ctrl-h` through. `prefix o` focuses the tree directly. Existing `root` bindings take precedence. |
 | `prefix z` | Zoom or restore the focused work pane beside the tree. Does nothing in the tree. Without the sidebar, uses tmux's normal zoom. |
 | `prefix x` | In the tree, ask before closing the selected session, window or pane. Press `y` to confirm. In a work pane, ask before killing that pane. |
 
