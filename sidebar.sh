@@ -1,0 +1,165 @@
+#!/bin/sh
+# Все команды привязаны к сокету вызвавшего клиента.
+set -eu
+action=$1 socket=$2
+dir=${0%/*}
+t() { tmux -S "$socket" "$@"; }
+
+notify() {
+    for pid in $(t list-panes -a -f '#{&&:#{window_active_clients},#{&&:#{@sidebar-ready},#{==:#{pane_current_command},sidebar-tree}}}' -F '#{pane_pid}' | sort -u); do
+        kill -USR1 "$pid" 2>/dev/null || :
+    done
+}
+
+case $action in
+    notify) notify; exit 0 ;;
+    reload)
+        # У tmux нет таблицы root на уровне pane. Не подменять пользовательскую
+        # привязку (включая Any). Свободный C-l вне дерева передаётся приложению.
+        if ! t list-keys -T root C-l >/dev/null 2>&1 && ! t list-keys -T root Any >/dev/null 2>&1; then
+            t bind-key -n C-l if-shell -F '#{@sidebar-tree}' "run-shell -C '#{E:@sidebar-leave}'" 'send-keys C-l'
+        fi
+        # Не трогать рабочие панели, в том числе в отсоединённых сессиях.
+        for win in $(t list-panes -a -f '#{@sidebar-tree}' -F '#{window_id}' | sort -u); do
+            sh "$0" update "$socket" "$win"
+        done
+        if [ "$(t show-options -gv @sidebar-auto)" = on ]; then
+            for win in $(t list-windows -a -f '#{window_active_clients}' -F '#{window_id}' | sort -u); do
+                sh "$0" auto "$socket" "$win"
+            done
+        fi
+        notify; exit 0 ;;
+esac
+
+window=$3
+if [ "$action" = visit ]; then
+    case $(t display -pt "$window" '#{@sidebar-auto}:#{P:#{?@sidebar-ready,1,}}') in
+        on:) action=auto ;;              # Нет готовой панели: проверить под блокировкой.
+        *) notify; exit 0 ;;             # Для подсветки готового дерева layout не нужен.
+    esac
+fi
+if [ "$action" = close ]; then
+    # Имена выводятся только в prompt. Команда закрытия получает неизменяемый ID.
+    target=$4
+    case $target in
+        '$'*) kind=session; fmt='#{session_name}' ;;
+        '@'*) kind=window;  fmt='#{window_name}' ;;
+        '%'*) kind=pane;    fmt='#{pane_current_command}' ;;
+        *) exit 1 ;;
+    esac
+    case ${target#?} in ''|*[!0-9]*) exit 1 ;; esac
+    client=$(t show-options -pqv -t "$TMUX_PANE" @sidebar-close-client)
+    [ -n "$client" ] || exit 1
+    t set-option -pu -t "$TMUX_PANE" @sidebar-close-client
+    label=$(t display -pt "$target" "$fmt" | sed 's/#/##/g')
+    t confirm-before -b -t "$client" -p "Close $kind $target ($label)? (y/n)" "kill-$kind -t '$target'"
+    exit
+fi
+case $action in
+pick|new-window|new-session)
+    source=$3 session=$4
+    # Pane input не содержит TTY клиента. Выбираем последний активный клиент
+    # исходного окна, а не произвольный клиент на этом сервере.
+    client=$(t list-clients -O activity -f "#{==:#{window_id},$source}" -F '#{client_name}' | head -n 1)
+    [ -n "$client" ] || exit 1
+    case $action in
+        new-window)
+            target=$(t new-window -dP -F '#{session_id}:#{window_id}.#{pane_id}' -t "$session:")
+            t switch-client -c "$client" -t "$target"
+            exit ;;
+        new-session)
+            # Получить текст отдельно от команды создания. Отмена и пустой ввод ничего не создают.
+            name=$(t command-prompt -t "$client" -p 'Session name:' "display-message -lp -- '%%'")
+            [ -n "$name" ] || exit 0
+            # new-session -s разворачивает tmux-форматы даже в отдельном аргументе.
+            literal=$(printf '%s' "$name" | sed 's/#/##/g')
+            if ! target=$(t new-session -dP -F '#{session_id}' -s "$literal" 2>&1); then
+                t display-message -l -c "$client" -- "$target"
+                exit 1
+            fi
+            t switch-client -c "$client" -t "$target"
+            exit ;;
+        pick) window=$5 chosen=$6 ;;
+    esac ;;
+esac
+
+# Attach и смена сессии могут одновременно открыть одно окно.
+lock="sidebar-$window"
+t wait-for -L "$lock"
+trap 't wait-for -U "$lock"' EXIT
+
+if [ "$action" = resize ]; then sh "$dir/view.sh" resize "$socket" "$window"; exit; fi
+if [ "$action" = zoom ]; then
+    pane=$4
+    if [ "$(t display -pt "$pane" '#{window_id}:#{@sidebar-tree}')" != "$window:" ]; then exit 0; fi
+    if [ "$(t display -pt "$pane" '#{@sidebar-view-pane}')" = "$pane" ]; then
+        sh "$dir/view.sh" restore "$socket" "$window"
+        t select-pane -t "$pane"
+    elif [ "$(t display -pt "$pane" '#{window_panes}')" -gt 2 ]; then
+        sh "$dir/view.sh" show "$socket" "$window" "$pane"
+    fi
+    exit 0
+fi
+
+panes=$(t list-panes -t "$window" -F '#{pane_id} #{?@sidebar-tree,1,0} #{pane_active} #{pane_last}') || exit 0
+tree= work= active=
+while read -r pane marker is_active is_last; do
+    case $marker in
+        1) tree=$pane; active=$is_active ;;
+        0) [ -n "$work" ] && [ "$is_last" != 1 ] || work=$pane ;;
+    esac
+done <<EOF
+$panes
+EOF
+
+if [ "$action" = pick ]; then
+    target="$session:$window.$chosen"
+    [ "$(t display -pt "$target" '#{session_id}:#{window_id}.#{pane_id}#{@sidebar-tree}')" = "$target" ] || exit 1
+fi
+if [ "$action" = toggle ] && [ -n "$tree" ]; then
+    sh "$dir/view.sh" restore "$socket" "$window"
+    t set-option -w -t "$window" @sidebar-hidden 1 \; kill-pane -t "$tree"
+    exit
+fi
+if [ "$action" = focus ] && [ -n "$tree" ]; then
+    if [ "$active" = 1 ]; then t select-pane -t "$work"; else t select-pane -t "$tree"; fi
+    exit
+fi
+if [ "$action" = auto ] && [ -n "$tree" ]; then notify; exit 0; fi
+if [ "$action" = auto ] && [ "$(t display -pt "$window" '#{@sidebar-hidden}')" = 1 ]; then exit 0; fi
+[ "$action" != update ] || [ -n "$tree" ] || exit 0
+
+read -r px cell columns <<EOF
+$(t display -pt "$window" '#{@sidebar-width-px} #{?window_cell_width,#{window_cell_width},8} #{window_width}')
+EOF
+case $px in ''|0|*[!0-9]*) t display-message 'Sidebar: @sidebar-width-px must be a positive integer'; exit 1 ;; esac
+case $cell in ''|0) cell=8 ;; esac
+width=$(( (px + cell / 2) / cell ))
+[ "$width" -ge 1 ] || width=1
+[ "$width" -lt "$((columns - 1))" ] || width=$((columns - 2))
+[ "$width" -ge 1 ] || exit 0
+
+if [ ! -x "$dir/sidebar-tree" ]; then
+    t display-message "Sidebar: выполните make -C '$dir'"
+    exit 1
+fi
+if [ -z "$tree" ]; then
+    tree=$(t split-window -bdhf -l "$width" -t "$window" -P -F '#{pane_id}' '')
+    t set-option -p -t "$tree" @sidebar-tree tree \; set-option -wu -t "$window" @sidebar-hidden
+fi
+# Пустая pane сначала получает маркер, только потом запускается UI.
+# Это также переводит старый choose-tree в новый просмотрщик без смены ID.
+if [ -z "$(t display -pt "$tree" '#{pane_pid}')" ]; then
+    t respawn-pane -k -t "$tree" "$dir/sidebar-tree" "$0"
+fi
+case $action in
+    update)
+        if [ "$(t display -pt "$tree" '#{pane_width}')" != "$width" ]; then
+            t resize-pane -t "$tree" -x "$width"
+            sh "$dir/view.sh" resize "$socket" "$window"
+        fi ;;
+    pick)
+        sh "$dir/view.sh" show "$socket" "$window" "$chosen"
+        t switch-client -c "$client" -t "$target" ;;
+    toggle|focus) t select-pane -t "$tree" ;;
+esac

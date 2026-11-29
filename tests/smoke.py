@@ -1,0 +1,317 @@
+"""Integration test: isolated tmux socket and a real attached terminal. Build with make first."""
+
+import fcntl
+import os
+from pathlib import Path
+import pty
+import re
+import struct
+import subprocess
+import tempfile
+import termios
+import threading
+import time
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ENV = {**os.environ, 'TERM': 'xterm-256color', 'SHELL': '/bin/sh'}
+for key in ('TMUX', 'TMUX_PANE'):
+    ENV.pop(key, None)
+
+
+def until(read, check, label):
+    deadline = time.monotonic() + 3
+    while True:
+        result = read()
+        if check(result):
+            return result
+        if time.monotonic() >= deadline:
+            raise AssertionError(f'{label}: {result!r}')
+        time.sleep(.025)
+
+
+def smoke(socket):
+    base = ['tmux', '-S', socket]
+
+    def tmux(*args):
+        return subprocess.check_output([*base, *args], text=True, env=ENV, timeout=4).rstrip()
+
+    def prop(target, fmt):
+        return tmux('display-message', '-p', '-t', target, fmt)
+
+    main = 'alpha:work'
+
+    def tree(window=main):
+        return tmux('list-panes', '-t', window, '-f', '#{@sidebar-ready}', '-F', '#{pane_id}')
+
+    def capture(pane):
+        return tmux('capture-pane', '-p', '-t', pane)
+
+    def highlighted(pane):
+        lines = tmux('capture-pane', '-ep', '-t', pane)
+        match = re.search(r'\x1b\[7m([^\x1b\n]*)', lines)
+        return match[1].rstrip() if match else None
+
+    def open_tree():
+        return until(tree, bool, 'sidebar started')
+
+    def prefix(key):
+        os.write(master, b'\x11' + key)
+
+    def choose(side, label, key='Enter'):
+        until(lambda: capture(side), lambda s: label in s, 'label ' + label)
+        tmux('send-keys', '-t', side, '-N', '20', 'Up')
+        rows = capture(side).splitlines()
+        index = next(i for i, row in enumerate(rows) if label in row)
+        if index:
+            tmux('send-keys', '-t', side, '-N', str(index), 'Down')
+        if key is not None:
+            tmux('send-keys', '-t', side, key)
+
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 32, 100, 800, 512))
+    output = bytearray()
+
+    def drain():
+        try:
+            while buf := os.read(master, 8192):
+                output.extend(buf)
+        except OSError:
+            pass
+
+    threading.Thread(target=drain, daemon=True).start()
+    client = None
+    try:
+        tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-n', 'work', '/bin/sleep', '120')
+        p0 = prop(main, '#{pane_id}')
+        tmux('move-window', '-s', main, '-t', 'alpha:5')
+        p1 = tmux('split-window', '-t', main, '-vP', '-F', '#{pane_id}', '/usr/bin/tail', '-f', '/dev/null')
+        editor_pane = tmux('new-window', '-dP', '-F', '#{pane_id}', '-t', 'alpha:6', '-n', 'editor',
+                           'stty -echo; exec /bin/cat')
+        tmux('new-session', '-d', '-s', 'beta', '-n', 'solo', '/bin/cat')
+        legacy = tmux('split-window', '-bdhfP', '-F', '#{pane_id}', '-t', 'beta:solo', '')
+        tmux('set', '-p', '-t', legacy, '@sidebar-tree', 'tree')
+        tmux('select-pane', '-t', p0, '-T', 'sleep')
+        tmux('select-pane', '-t', p1, '-T', 'tail')
+        tmux('set', '-g', 'prefix', 'C-q')
+        subprocess.run(['sh', str(ROOT / 'sidebar.tmux'), socket], env=ENV, check=True, timeout=10)
+        until(lambda: tree('beta:solo'), lambda s: s == legacy, 'upgrade empty sidebar in place')
+        client = subprocess.Popen([*base, 'attach-session', '-t', 'alpha'], env=ENV,
+                                  stdin=slave, stdout=slave, stderr=slave)
+        side = open_tree()
+        assert prop(main, '#{pane_id}') == p1, 'automatic opening stole focus'
+        cell = int(prop(main, '#{window_cell_width}') or '8') or 8
+        assert int(prop(side, '#{pane_width}')) == (450 + cell // 2) // cell
+        rows = until(lambda: capture(side), lambda s: 'tail' in s and 'solo' in s, 'expanded tree')
+        assert 'sleep' in rows and 'work' in rows and 'cat' not in rows, rows
+        assert rows.splitlines() == [
+            '▾ alpha', '├─▾ work',
+            '│ ├─' + prop(p0, '#{pane_index}') + ':sleep',
+            '│ └─' + prop(p1, '#{pane_index}') + ':tail',
+            '└─editor', '▾ beta', '└─solo',
+        ], rows
+        decorated = '\ue0b0 工作'
+        tmux('rename-window', '-t', 'beta:solo', decorated)
+        until(lambda: capture(side), lambda s: '└─' + decorated in s.splitlines(), 'wide window label')
+        tmux('rename-window', '-t', 'beta:' + decorated, 'x')
+        until(lambda: capture(side), lambda s: '└─x' in s.splitlines(), 'short label without stale cells')
+        tmux('rename-window', '-t', 'beta:x', 'solo')
+        # Repeatable pane navigation must release the arrow keys on entry, not
+        # after repeat-time. The layout lock must not gate focus in either direction.
+        tmux('bind-key', '-r', 'h', 'select-pane', '-L')
+        tmux('bind-key', '-r', 'Left', 'select-pane', '-L')
+        tmux('set', '-g', 'repeat-time', '5000')
+        lock = 'sidebar-' + prop(side, '#{window_id}')
+        tmux('wait-for', '-L', lock)
+        try:
+            start = time.monotonic()
+            prefix(b'h')
+            until(lambda: prop(main, '#{pane_id}'), lambda p: p == side, 'enter sidebar via repeatable binding')
+            os.write(master, b'\x1b[D')
+            until(lambda: capture(side), lambda s: '▸ work' in s, 'first Left folds the window')
+            print(f'Focus to first visible navigation (PTY): {(time.monotonic() - start)*1000:.0f} ms')
+            os.write(master, b'\x1b[C')
+            until(lambda: capture(side), lambda s: 'tail' in s, 'unfold window')
+            for target in (p1, side, p1):
+                prefix(b'o')
+                until(lambda: prop(main, '#{pane_id}'), lambda p: p == target, 'focus without layout lock')
+        finally:
+            tmux('wait-for', '-U', lock)
+
+        # Leave a different session highlighted with the current session folded.
+        # Renaming elsewhere must not move the cursor. Re-entering window 5 must.
+        prefix(b'o')
+        until(lambda: prop(main, '#{pane_id}'), lambda p: p == side, 'focus before window switch')
+        choose(side, '▾ alpha', 'Left')
+        until(lambda: highlighted(side), lambda row: row == '▸ alpha', 'fold selected session')
+        choose(side, '▾ beta', None)
+        tmux('rename-window', '-t', 'beta:solo', 'renamed')
+        until(lambda: capture(side), lambda s: 'renamed' in s, 'rename refresh')
+        assert highlighted(side) == '▾ beta'
+        tmux('rename-window', '-t', 'beta:renamed', 'solo')
+        prefix(b'6')
+        editor_side = until(lambda: tree('alpha:6'), bool, 'window 6 opened')
+        until(lambda: highlighted(editor_side), lambda row: row == '└─editor', 'window 6 highlighted')
+
+        # cat has echo disabled. A complete line on screen proves the process,
+        # not the tty line discipline, received the byte immediately after exit.
+        # Never release the layout lock between sending the keys and checking.
+        editor_lock = 'sidebar-' + prop(editor_pane, '#{window_id}')
+        def type_after_exit(keys, word):
+            tmux('wait-for', '-L', editor_lock)
+            try:
+                prefix(b'o')
+                until(lambda: prop('alpha:6', '#{pane_id}'), lambda p: p == editor_side, 'enter editor sidebar')
+                os.write(master, keys + word.encode() + b'\r')
+                until(lambda: capture(editor_pane).splitlines(), lambda lines: word in lines, 'typed ' + word)
+                assert prop('alpha:6', '#{pane_id}') == editor_pane
+            finally:
+                tmux('wait-for', '-U', editor_lock)
+        type_after_exit(b'\x0c', 'generic')
+        type_after_exit(b'\x11o', 'prefix')
+
+        # A pre-existing Oh my tmux binding belongs to the user, even after a
+        # plugin reload. Its conditional integration runs the original actions
+        # outside the tree and bypasses *all* of them inside.
+        original = "send-keys C-l ; run-shell 'sleep 0.2' ; clear-history"
+        tmux('bind-key', '-n', 'C-l', original)
+        binding = tmux('list-keys', '-T', 'root', 'C-l')
+        tmux('source-file', str(ROOT / 'sidebar.conf'))
+        assert tmux('list-keys', '-T', 'root', 'C-l') == binding
+        tmux('bind-key', '-n', 'C-l', "if-shell -F '#{@sidebar-tree}' { run-shell -C '#{E:@sidebar-leave}' } { " + original + " }")
+        os.write(master, b'history\r' * 40 + b'end-history\r')
+        until(lambda: capture(editor_pane).splitlines(), lambda lines: 'end-history' in lines, 'scrollback ready')
+        type_after_exit(b'\x0c', 'custom')
+        assert int(prop(editor_pane, '#{history_size}')) > 0, 'tree exit cleared working history'
+        os.write(master, b'\x0c')
+        until(lambda: prop(editor_pane, '#{history_size}'), lambda n: n == '0', 'original clear-history outside tree')
+
+        prefix(b'5')
+        until(lambda: tmux('list-clients', '-F', '#{window_index}'), lambda n: n == '5', 'return to window 5')
+        until(lambda: highlighted(side), lambda row: row == '├─▾ work', 'window 5 highlighted after return')
+        prefix(b'o')
+        until(lambda: prop(main, '#{pane_id}'), lambda p: p == p1, 'return to work after window switch')
+        geom = '#{pane_left},#{pane_top},#{pane_width},#{pane_height}'
+        tree_geometry, work_geometry = prop(side, geom), prop(p1, geom)
+        prefix(b'z')
+        until(lambda: prop(p1, '#{pane_height}'), lambda h: int(h) > int(work_geometry.split(',')[3]), 'zoom work area')
+        assert prop(side, geom) == tree_geometry and prop(main, '#{window_zoomed_flag}') == '0'
+        prefix(b'o')
+        until(lambda: prop(main, '#{pane_id}'), lambda p: p == side, 'tree focused during zoom')
+        prefix(b'z')
+        # The next binding is a barrier for the preceding key on the same client.
+        tmux('bind-key', 'b', 'set-option', '-w', '@test-barrier', '1')
+        prefix(b'b')
+        until(lambda: prop(main, '#{@test-barrier}'), lambda v: v == '1', 'processed tree zoom key')
+        assert prop(main, '#{pane_id} #{@sidebar-view-pane} #{window_zoomed_flag}') == f'{side} {p1} 0'
+        assert prop(side, geom) == tree_geometry
+        prefix(b'o')
+        until(lambda: prop(main, '#{pane_id}'), lambda p: p == p1, 'return to zoomed work pane')
+        prefix(b'z')
+        until(lambda: prop(p1, geom), lambda v: v == work_geometry, 'restore work area')
+        assert prop(side, geom) == tree_geometry
+        pids = [prop(p, '#{pane_pid}') for p in (p0, p1)]
+        for pane, name in ((p0, 'sleep'), (p1, 'tail')):
+            prefix(b'o')
+            until(lambda: prop(main, '#{pane_id}'), lambda p: p == side, 'focused tree')
+            choose(side, name)
+            until(lambda: prop(main, '#{pane_id}'), lambda p: p == pane, 'focus ' + name)
+            left, right, top, bottom = map(int, prop(pane, '#{pane_left} #{pane_right} #{pane_top} #{pane_bottom}').split())
+            edge = int(prop(side, '#{pane_right}'))
+            w, h = map(int, prop(side, '#{window_width} #{window_height}').split())
+            assert edge < left <= edge + 3 and right >= w - 2 and top <= 1 and bottom >= h - 2, (edge, left, right, top, bottom, w, h)
+        assert [prop(p, '#{pane_pid}') for p in (p0, p1)] == pids
+        prefix(b'e')
+        until(lambda: prop(main, '#{window_panes}'), lambda s: s == '2', 'restore tiled panes')
+        assert all(prop(p, '#{pane_floating_flag}') == '0' for p in (p0, p1))
+        assert int(prop(p0, '#{pane_height}')) < int(prop(p0, '#{window_height}'))
+        prefix(b'z')
+        until(lambda: prop(main, '#{window_zoomed_flag}'), lambda v: v == '1', 'native zoom without tree')
+        prefix(b'z')
+        until(lambda: prop(main, '#{window_zoomed_flag}'), lambda v: v == '0', 'native unzoom')
+
+        for windows, panes in [('on', 'off'), ('off', 'on')]:
+            tmux('set', '-g', '@sidebar-expand-windows', windows, ';', 'set', '-g', '@sidebar-expand-panes', panes)
+            prefix(b'o')
+            side = open_tree()
+            rows = until(lambda: capture(side), lambda s: 'alpha' in s and 'beta' in s, 'collapsed tree')
+            assert all((name in rows) == (windows == 'on') for name in ('work', 'editor', 'solo')), rows
+            assert 'tail' not in rows, rows
+            if windows == 'off':
+                tmux('send-keys', '-t', side, '-N', '20', 'Up')
+                tmux('send-keys', '-t', side, 'Right')
+                until(lambda: capture(side), lambda s: 'work' in s and 'tail' in s, 'independent pane expansion')
+            prefix(b'e')
+            until(tree, lambda s: not s, 'manual hide')
+
+        tmux('set', '-g', '@sidebar-expand-windows', 'on')
+        prefix(b'o')
+        side = open_tree()
+        choose(side, 'solo')
+        until(lambda: tmux('list-clients', '-F', '#{session_name}'), lambda s: s == 'beta', 'cross-session selection')
+        assert tree('beta:solo') and not prop('beta:solo', '#{@sidebar-tree}')
+        side = tree('beta:solo')
+        beta_win = prop(side, '#{window_id}')
+        tmux('set-option', '-w', '-t', beta_win, 'automatic-rename-format', 'sidebar-tree')
+        tmux('set-option', '-w', '-t', beta_win, 'automatic-rename', 'on')
+        prefix(b'o')
+        until(lambda: prop(beta_win, '#{pane_id}'), lambda p: p == side, 'sidebar focused in beta')
+        until(lambda: capture(side), lambda s: '└─sidebar-tree' in s.splitlines(), 'singleton uses tab name')
+
+        for session, label in [('alpha', '▾ alpha'), ('beta', '└─sidebar-tree')]:
+            old = set(tmux('list-windows', '-t', session, '-F', '#{window_id}').splitlines())
+            choose(side, label, None)
+            until(lambda: highlighted(side), lambda row: row == label, 'exact row before n')
+            os.write(master, b'n')
+            until(lambda: tmux('list-clients', '-F', '#{session_name}'), lambda s: s == session, 'n switches session')
+            win = tmux('list-clients', '-F', '#{window_id}')
+            assert win not in old
+            assert set(tmux('list-windows', '-t', session, '-F', '#{window_id}').splitlines()) == old | {win}
+            side = until(lambda: tree(win), bool, 'new window opened')
+            assert not prop(win, '#{@sidebar-tree}')
+            prefix(b'o')
+            until(lambda: prop(win, '#{pane_id}'), lambda p: p == side, 'focus new sidebar')
+        def prompt():
+            start = len(output)
+            os.write(master, b'N')
+            until(lambda: b'Session name:' in output[start:], bool, 'session name prompt')
+        before = tmux('list-sessions', '-F', '#{session_id}')
+        prompt()
+        os.write(master, b'\x03')
+        prompt()
+        assert tmux('list-sessions', '-F', '#{session_id}') == before
+        name = "team's #{host}"
+        os.write(master, name.encode() + b'\r')
+        until(lambda: tmux('list-clients', '-F', '#{session_name}'), lambda s: s == name, 'new named session selected')
+        current = tmux('list-clients', '-F', '#{window_id}')
+        side = until(lambda: tree(current), bool, 'new session sidebar')
+        prefix(b'o')
+        until(lambda: prop(current, '#{pane_id}'), lambda p: p == side, 'focus sidebar for closing')
+        def confirm_close(label, kind, obj, answer):
+            choose(side, label, None)
+            pos = len(output)
+            prefix(b'x')
+            prompt = f'Close {kind} {obj}'.encode()
+            until(lambda: prompt in output[pos:], bool, 'confirmation for ' + obj)
+            os.write(master, answer)
+        editor = prop('alpha:editor', '#{window_id}')
+        confirm_close('editor', 'window', editor, b'n')
+        assert prop('alpha:editor', '#{window_id}') == editor
+        confirm_close('editor', 'window', editor, b'y')
+        until(lambda: tmux('list-windows', '-t', 'alpha', '-F', '#{window_id}').splitlines(), lambda ids: editor not in ids, 'only selected window closed')
+        beta = prop(beta_win, '#{session_id}')
+        confirm_close('▾ beta', 'session', beta, b'y')
+        until(lambda: tmux('list-sessions', '-F', '#{session_id}').splitlines(), lambda ids: beta not in ids, 'selected session closed')
+        assert tree(current) == side and prop(current, '#{session_name}') == name
+        print('PASS: sidebar navigation, singleton tab name, n creates window, N cancels or creates named session')
+    finally:
+        subprocess.run([*base, 'kill-server'], env=ENV, stderr=subprocess.DEVNULL)
+        if client:
+            client.wait(timeout=3)
+        os.close(slave)
+        os.close(master)
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory(dir='/tmp') as directory:
+        smoke(directory + '/tmux.sock')

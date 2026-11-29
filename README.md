@@ -1,0 +1,78 @@
+# tmux-sidebar-tree
+
+**English** | [Русский](README_ru.md)
+
+Browse tmux sessions, windows and panes in a sidebar. Moving through the tree does not switch panes. Press `Enter` to show the selected pane to the right of the tree. It is the original pane: its shell and other running processes keep their state. The plugin leaves `prefix w` (tmux's `choose-tree` by default) unchanged.
+
+## Install
+
+You need tmux 3.8, Git, GNU Make, a C11 compiler, ncurses development headers and libraries (`ncursesw` on Linux), and Perl with `JSON::PP`.
+
+Clone the release into a directory named `tmux-sidebar-tree`:
+
+```sh
+mkdir -p "$HOME/.config/tmux/plugins"
+git clone --branch 0.1.1 https://github.com/drode1/-tmux-sidebar-tree.git \
+  "$HOME/.config/tmux/plugins/tmux-sidebar-tree"
+```
+
+Add this block to your tmux configuration, for example `~/.tmux.conf`. The four options show the defaults. Put any overrides **before** `run-shell`. The socket argument tells the plugin which tmux server to configure.
+
+```tmux
+set -g @sidebar-auto on
+set -g @sidebar-width-px 450
+set -g @sidebar-expand-windows on
+set -g @sidebar-expand-panes on
+run-shell 'sh "$HOME/.config/tmux/plugins/tmux-sidebar-tree/sidebar.tmux" #{q:socket_path}'
+```
+
+Reload from a shell inside tmux. Use the path to the configuration file you edited:
+
+```sh
+tmux source-file ~/.tmux.conf
+```
+
+The first load builds `sidebar-tree` locally. Later loads run `make` again, which rebuilds the binary only when needed. You do not need to restart the tmux server. Press `prefix o` to focus the tree.
+
+## Options
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `@sidebar-auto` | `on` | Open the sidebar when you enter a window, without taking focus. If you hide it manually, it stays hidden in that window until you reopen it. Set to `off` for manual opening. |
+| `@sidebar-width-px` | `450` | Width in pixels, excluding the divider. The plugin rounds to whole columns and uses 8 px per column if tmux has no cell size. |
+| `@sidebar-expand-windows` | `on` | Expand each session to show its windows. |
+| `@sidebar-expand-panes` | `on` | Expand each window to show its panes. This also applies when you expand a session manually. |
+
+The expansion options set the initial state. After changing them, reload the configuration and reopen the tree. A window with one work pane has no pane rows: select the window itself. A window with two or more work panes lists them as children. The sidebar does not count as a work pane.
+
+## Keys
+
+`prefix` means your tmux prefix (default: `Ctrl-b`).
+
+| Keys | Action |
+| --- | --- |
+| `prefix e` | Toggle the tree. Hiding it restores the work pane layout. |
+| `prefix o` | Switch focus between the tree and a work pane. Open the tree if hidden. |
+| `prefix z` | Zoom or restore the focused work pane beside the tree. Does nothing in the tree. Without the sidebar, uses tmux's normal zoom. |
+| `prefix x` | In the tree, ask before closing the selected session, window or pane. Press `y` to confirm. In a work pane, ask before killing that pane. |
+
+With the tree focused, use these keys without a prefix:
+
+| Keys | Action |
+| --- | --- |
+| `↑` / `↓` or `k` / `j` | Move the highlight without switching panes. |
+| `→` or `l` | Expand a branch or move to its first child. |
+| `←` or `h` | Collapse a branch or move to its parent. |
+| `Enter` | Switch to the highlighted target. |
+| `Ctrl-l` | Return to the work pane. If your tmux configuration already handles `Ctrl-l` or `Any` in the `root` key table, the plugin preserves that binding. Use `prefix o` instead. |
+| `n` | On a session or window row, create a window in that session and switch to it. |
+| `N` | Create a named session and switch to it. `Enter` confirms the name, `Ctrl-c` cancels. |
+| `r` | Refresh the tree. |
+
+## Releases
+
+Releases are published on [GitHub Releases](https://github.com/drode1/-tmux-sidebar-tree/releases) when a version tag is pushed. The first public release is `0.1.1`. To install a different release, use its exact tag with `git clone --branch`.
+
+## License
+
+[MIT](LICENSE).
