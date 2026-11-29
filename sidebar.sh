@@ -101,14 +101,13 @@ toggle|focus)
                 sh "$0" hide "$socket" "$win"
             done
         else
-            hidden=$(t show-options -gqv @sidebar-server-hidden)
             sh "$0" open "$socket" "$window"
-            if [ "$hidden" = 1 ]; then
-                t set-option -gu @sidebar-server-hidden
-                for win in $(t list-windows -a -f '#{&&:#{window_active_clients},#{==:#{@sidebar-auto},on}}' -F '#{window_id}' | sort -u); do
-                    [ "$win" = "$window" ] || sh "$0" auto "$socket" "$win"
-                done
-            fi
+            t set-option -gu @sidebar-server-hidden
+            # Manual opening includes detached windows even when auto-open is off.
+            # split-window -d preserves the working pane outside the invoking window.
+            for win in $(t list-windows -a -f '#{?#{P:#{?@sidebar-tree,1,}},0,1}' -F '#{window_id}' | sort -u); do
+                sh "$0" auto "$socket" "$win"
+            done
         fi
         exit
     fi ;;

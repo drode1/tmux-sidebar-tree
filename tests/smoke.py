@@ -250,10 +250,19 @@ def smoke(socket):
         prefix(b'z')
         until(lambda: prop(main, '#{window_zoomed_flag}'), lambda v: v == '0', 'native unzoom')
 
+        # Manual open is server-wide even with auto-open disabled. Do not visit
+        # these targets: an on-visit hook would mask a lazy or partial reopen.
+        other_windows = ('alpha:editor', 'beta:solo')
+        other_focus = [prop(w, '#{pane_id}') for w in other_windows]
+        tmux('set', '-g', '@sidebar-auto', 'off')
         for windows, panes in [('on', 'off'), ('off', 'on')]:
             tmux('set', '-g', '@sidebar-expand-windows', windows, ';', 'set', '-g', '@sidebar-expand-panes', panes)
-            prefix(b'o')
+            prefix(b'e' if windows == 'on' else b'o')
             side = open_tree()
+            for w, active in zip(other_windows, other_focus):
+                until(lambda: tree(w), bool, 'server-wide open in ' + w)
+                assert prop(w, '#{pane_id}') == active, 'remote open stole focus in ' + w
+            assert prop(main, '#{pane_id}') == side
             rows = until(lambda: capture(side), lambda s: 'alpha' in s and 'beta' in s, 'collapsed tree')
             assert all((name in rows) == (windows == 'on') for name in ('work', 'editor', 'solo')), rows
             assert 'tail' not in rows, rows
@@ -263,7 +272,9 @@ def smoke(socket):
                 until(lambda: capture(side), lambda s: 'work' in s and 'tail' in s, 'independent pane expansion')
             prefix(b'e')
             until(tree, lambda s: not s, 'manual hide')
+            until(all_trees, lambda ids: not ids, 'server-wide close after manual open')
 
+        tmux('set', '-g', '@sidebar-auto', 'on')
         tmux('set', '-g', '@sidebar-expand-windows', 'on')
         prefix(b'o')
         side = open_tree()

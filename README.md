@@ -12,7 +12,7 @@ Clone the release into a directory named `tmux-sidebar-tree`:
 
 ```sh
 mkdir -p "$HOME/.config/tmux/plugins"
-git clone --branch 0.1.3 https://github.com/drode1/-tmux-sidebar-tree.git \
+git clone --branch 0.1.4 https://github.com/drode1/-tmux-sidebar-tree.git \
   "$HOME/.config/tmux/plugins/tmux-sidebar-tree"
 ```
 
@@ -40,7 +40,7 @@ The first load builds `sidebar-tree` locally. Later loads run `make` again, whic
 | Option | Default | Effect |
 | --- | --- | --- |
 | `@sidebar-auto` | `on` | Open the sidebar when you enter a window without taking focus, unless it was hidden manually. Set to `off` for manual opening. |
-| `@sidebar-visibility-scope` | `server` | `prefix e` hides all sidebars on this tmux server, including detached sessions. New windows stay hidden until `prefix e` or `prefix o` reopens the tree. Set to `window` for independent visibility per window. |
+| `@sidebar-visibility-scope` | `server` | `prefix e` opens or hides the tree in every existing window, including detached sessions. `prefix o` also opens it everywhere if hidden. Manual opening works with auto-open off and takes focus only in the invoking window. Set to `window` for independent visibility. |
 | `@sidebar-width-px` | `450` | Width in pixels, excluding the divider. The plugin rounds to whole columns and uses 8 px per column if tmux has no cell size. |
 | `@sidebar-expand-windows` | `on` | Expand each session to show its windows. |
 | `@sidebar-expand-panes` | `on` | Expand each window to show its panes. This also applies when you expand a session manually. |
