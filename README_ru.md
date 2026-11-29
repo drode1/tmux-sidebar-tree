@@ -12,7 +12,7 @@
 
 ```sh
 mkdir -p "$HOME/.config/tmux/plugins"
-git clone --branch 0.1.2 https://github.com/drode1/-tmux-sidebar-tree.git \
+git clone --branch 0.1.3 https://github.com/drode1/-tmux-sidebar-tree.git \
   "$HOME/.config/tmux/plugins/tmux-sidebar-tree"
 ```
 
@@ -20,6 +20,7 @@ git clone --branch 0.1.2 https://github.com/drode1/-tmux-sidebar-tree.git \
 
 ```tmux
 set -g @sidebar-auto on
+set -g @sidebar-visibility-scope server
 set -g @sidebar-width-px 450
 set -g @sidebar-expand-windows on
 set -g @sidebar-expand-panes on
@@ -38,7 +39,8 @@ tmux source-file ~/.tmux.conf
 
 | Настройка | По умолчанию | Действие |
 | --- | --- | --- |
-| `@sidebar-auto` | `on` | Открывать дерево при переходе в окно, не забирая фокус. Если скрыть дерево вручную, оно останется скрытым в этом окне, пока вы его не откроете. Для ручного открытия укажите `off`. |
+| `@sidebar-auto` | `on` | Открывать дерево при входе в окно без перехвата фокуса, если оно не скрыто вручную. Для ручного открытия укажите `off`. |
+| `@sidebar-visibility-scope` | `server` | `prefix e` скрывает дерево во всех окнах сервера, включая отсоединённые сессии. В новых окнах дерево тоже скрыто, пока вы не откроете его через `prefix e` или `prefix o`. При `window` видимость у каждого окна своя. |
 | `@sidebar-width-px` | `450` | Ширина дерева в пикселях без разделителя. Плагин округляет ширину до целого числа колонок. Если tmux не знает размер ячейки, плагин использует 8 пикселей на колонку. |
 | `@sidebar-expand-windows` | `on` | Раскрывать сессии до списка окон. |
 | `@sidebar-expand-panes` | `on` | Раскрывать окна до списка панелей. Настройка действует и при раскрытии сессии вручную. |

@@ -19,6 +19,9 @@ case $action in
         if ! t list-keys -T root C-l >/dev/null 2>&1 && ! t list-keys -T root Any >/dev/null 2>&1; then
             t bind-key -n C-l if-shell -F '#{@sidebar-tree}' "run-shell -C '#{E:@sidebar-leave}'" 'send-keys C-l'
         fi
+        if [ "$(t show-options -gv @sidebar-visibility-scope)" = window ]; then
+            t set-option -gu @sidebar-server-hidden
+        fi
         # Не трогать рабочие панели, в том числе в отсоединённых сессиях.
         for win in $(t list-panes -a -f '#{@sidebar-tree}' -F '#{window_id}' | sort -u); do
             sh "$0" update "$socket" "$win"
@@ -83,6 +86,34 @@ pick|new-window|new-session)
     esac ;;
 esac
 
+# Serialize manual visibility changes across clients. Never hold a window lock
+# while visiting another window: linked windows share their ID across sessions.
+case $action in
+toggle|focus)
+    if [ "$(t show-options -gv @sidebar-visibility-scope)" = server ]; then
+        t wait-for -L sidebar-visibility
+        trap 't wait-for -U sidebar-visibility' EXIT
+        if [ "$action" = toggle ] && [ -n "$(t list-panes -t "$window" -f '#{@sidebar-tree}' -F '#{pane_id}')" ]; then
+            t set-option -g @sidebar-server-hidden 1
+            # Sweep even windows without a tree: an earlier auto-open may
+            # still hold their layout lock and not have marked its pane yet.
+            for win in $(t list-windows -a -F '#{window_id}' | sort -u); do
+                sh "$0" hide "$socket" "$win"
+            done
+        else
+            hidden=$(t show-options -gqv @sidebar-server-hidden)
+            sh "$0" open "$socket" "$window"
+            if [ "$hidden" = 1 ]; then
+                t set-option -gu @sidebar-server-hidden
+                for win in $(t list-windows -a -f '#{&&:#{window_active_clients},#{==:#{@sidebar-auto},on}}' -F '#{window_id}' | sort -u); do
+                    [ "$win" = "$window" ] || sh "$0" auto "$socket" "$win"
+                done
+            fi
+        fi
+        exit
+    fi ;;
+esac
+
 # Attach и смена сессии могут одновременно открыть одно окно.
 lock="sidebar-$window"
 t wait-for -L "$lock"
@@ -115,10 +146,16 @@ EOF
 if [ "$action" = pick ]; then
     target="$session:$window.$chosen"
     [ "$(t display -pt "$target" '#{session_id}:#{window_id}.#{pane_id}#{@sidebar-tree}')" = "$target" ] || exit 1
+    if [ "$(t display -pt "$window" '#{@sidebar-visibility-scope}:#{@sidebar-server-hidden}')" = server:1 ]; then
+        t switch-client -c "$client" -t "$target"
+        exit
+    fi
 fi
-if [ "$action" = toggle ] && [ -n "$tree" ]; then
+if [ "$action" = hide ] || { [ "$action" = toggle ] && [ -n "$tree" ]; }; then
+    [ -n "$tree" ] || exit 0
     sh "$dir/view.sh" restore "$socket" "$window"
-    t set-option -w -t "$window" @sidebar-hidden 1 \; kill-pane -t "$tree"
+    if [ "$action" = toggle ]; then t set-option -w -t "$window" @sidebar-hidden 1; fi
+    t kill-pane -t "$tree"
     exit
 fi
 if [ "$action" = focus ] && [ -n "$tree" ]; then
@@ -126,7 +163,11 @@ if [ "$action" = focus ] && [ -n "$tree" ]; then
     exit
 fi
 if [ "$action" = auto ] && [ -n "$tree" ]; then notify; exit 0; fi
-if [ "$action" = auto ] && [ "$(t display -pt "$window" '#{@sidebar-hidden}')" = 1 ]; then exit 0; fi
+if [ "$action" = auto ]; then
+    case $(t display -pt "$window" '#{@sidebar-visibility-scope}:#{@sidebar-server-hidden}:#{@sidebar-hidden}') in
+        server:1:*|window:*:1) exit 0 ;;
+    esac
+fi
 [ "$action" != update ] || [ -n "$tree" ] || exit 0
 
 read -r px cell columns <<EOF
@@ -161,5 +202,5 @@ case $action in
     pick)
         sh "$dir/view.sh" show "$socket" "$window" "$chosen"
         t switch-client -c "$client" -t "$target" ;;
-    toggle|focus) t select-pane -t "$tree" ;;
+    toggle|focus|open) t select-pane -t "$tree" ;;
 esac

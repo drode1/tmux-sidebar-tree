@@ -12,14 +12,15 @@ Clone the release into a directory named `tmux-sidebar-tree`:
 
 ```sh
 mkdir -p "$HOME/.config/tmux/plugins"
-git clone --branch 0.1.2 https://github.com/drode1/-tmux-sidebar-tree.git \
+git clone --branch 0.1.3 https://github.com/drode1/-tmux-sidebar-tree.git \
   "$HOME/.config/tmux/plugins/tmux-sidebar-tree"
 ```
 
-Add this block to your tmux configuration, for example `~/.tmux.conf`. The four options show the defaults. Put any overrides **before** `run-shell`. The socket argument tells the plugin which tmux server to configure.
+Add this block to your tmux configuration, for example `~/.tmux.conf`. The options show the defaults. Put any overrides **before** `run-shell`. The socket argument tells the plugin which tmux server to configure.
 
 ```tmux
 set -g @sidebar-auto on
+set -g @sidebar-visibility-scope server
 set -g @sidebar-width-px 450
 set -g @sidebar-expand-windows on
 set -g @sidebar-expand-panes on
@@ -38,7 +39,8 @@ The first load builds `sidebar-tree` locally. Later loads run `make` again, whic
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `@sidebar-auto` | `on` | Open the sidebar when you enter a window, without taking focus. If you hide it manually, it stays hidden in that window until you reopen it. Set to `off` for manual opening. |
+| `@sidebar-auto` | `on` | Open the sidebar when you enter a window without taking focus, unless it was hidden manually. Set to `off` for manual opening. |
+| `@sidebar-visibility-scope` | `server` | `prefix e` hides all sidebars on this tmux server, including detached sessions. New windows stay hidden until `prefix e` or `prefix o` reopens the tree. Set to `window` for independent visibility per window. |
 | `@sidebar-width-px` | `450` | Width in pixels, excluding the divider. The plugin rounds to whole columns and uses 8 px per column if tmux has no cell size. |
 | `@sidebar-expand-windows` | `on` | Expand each session to show its windows. |
 | `@sidebar-expand-panes` | `on` | Expand each window to show its panes. This also applies when you expand a session manually. |

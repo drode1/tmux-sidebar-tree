@@ -17,9 +17,15 @@ jobs:
   validate:
     name: Сборка и интеграционный тест
     runs-on: ubuntu-latest
+    container: node:24-bookworm
     env:
       LC_ALL: C.UTF-8
     steps:
+      - name: Установить инструменты в контейнер
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl build-essential bison pkg-config libevent-dev libncurses-dev libutf8proc-dev ncurses-term python3 perl
+
       - name: Получить проверяемый коммит
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -28,19 +34,17 @@ jobs:
       - name: Проверить SHA
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
-      - name: Подготовить окружение и собрать tmux 3.8
+      - name: Собрать tmux 3.8
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential bison pkg-config libevent-dev libncurses-dev libutf8proc-dev ncurses-term
-          cd "$RUNNER_TEMP"
+          cd "$(mktemp -d)"
           curl --fail --show-error --silent --location --output tmux-3.8.tar.gz https://github.com/tmux/tmux/releases/download/3.8/tmux-3.8.tar.gz
           echo 'e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e  tmux-3.8.tar.gz' | sha256sum --check
           tar -xzf tmux-3.8.tar.gz
           cd tmux-3.8
           ./configure --enable-utf8proc
           make -j2
-          sudo make install
+          make install
           test "$(tmux -V)" = 'tmux 3.8'
 
       - name: Собрать дерево и проверить в изолированном терминале
@@ -62,7 +66,7 @@ jobs:
   release:
     name: Опубликовать релиз
     needs: validate
-    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    if: github.server_url == 'https://github.com' && github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
     runs-on: ubuntu-latest
     permissions:
       contents: write
