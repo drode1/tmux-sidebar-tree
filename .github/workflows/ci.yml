@@ -1,4 +1,5 @@
 name: CI
+run-name: CI / ${{ github.event_name }} / ${{ github.ref_name }}
 
 on:
   pull_request:
@@ -15,26 +16,26 @@ defaults:
 
 jobs:
   validate:
-    name: Сборка и интеграционный тест
+    name: Build and integration test
     runs-on: ubuntu-latest
     container: node:24-bookworm
     env:
       LC_ALL: C.UTF-8
     steps:
-      - name: Установить инструменты в контейнер
+      - name: Install build and test dependencies
         run: |
           apt-get update
           apt-get install -y --no-install-recommends git ca-certificates curl build-essential bison pkg-config libevent-dev libncurses-dev libutf8proc-dev ncurses-term python3 perl
 
-      - name: Получить проверяемый коммит
+      - name: Check out the commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
 
-      - name: Проверить SHA
+      - name: Verify the commit SHA
         run: test "$(git -c safe.directory="$PWD" rev-parse HEAD)" = "$GITHUB_SHA"
 
-      - name: Собрать tmux 3.8
+      - name: Build tmux 3.8
         run: |
           set -euo pipefail
           cd "$(mktemp -d)"
@@ -47,31 +48,31 @@ jobs:
           make install
           test "$(tmux -V)" = 'tmux 3.8'
 
-      - name: Собрать дерево и проверить в изолированном терминале
+      - name: Build the sidebar and test it in an isolated terminal
         run: |
           set -euo pipefail
           make
           python3 tests/smoke.py
 
-      - name: Проверить версию тега
+      - name: Verify the release tag
         if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
         run: |
           set -euo pipefail
           number='(0|[1-9][0-9]*)'
           if ! [[ $GITHUB_REF_NAME =~ ^$number\.$number\.$number$ && $GITHUB_REF_NAME == "$(cat VERSION)" ]]; then
-            echo 'Тег должен иметь формат X.Y.Z и совпадать с VERSION.' >&2
+            echo 'The tag must use the X.Y.Z format and match VERSION.' >&2
             exit 1
           fi
 
   release:
-    name: Опубликовать релиз
+    name: Publish release
     needs: validate
     if: github.server_url == 'https://github.com' && github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Опубликовать проверенный тег
+      - name: Publish the verified tag to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
