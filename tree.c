@@ -46,6 +46,9 @@ static size_t data_cap, pane_cap, row_cap, fold_cap;
 static int wake_pipe[2];
 static const size_t root = SIZE_MAX;
 static const char *error;
+/* Each entry points into the current snapshot, not a terminal-supplied label. */
+enum colour_role { BACKGROUND, GUIDE, SESSION_FG, WINDOW_FG, PANE_FG, SELECTED, NCOLOURS };
+static char *palette[NCOLOURS];
 
 /* Coalescing is safe: a single byte requests a full snapshot and resize. */
 static void wake_tree(int signo)
@@ -126,6 +129,12 @@ static bool succeeded(pid_t pid)
 
 /* Remove record delimiters in tmux before they reach the line protocol. */
 #define LABEL(field) "#{s/[\t\r\n]/ /:" field "}"
+/* Let tmux expand nested formats and convert theme, named, indexed and RGB
+   colours to SGR. Only generated SGR, never raw option text, reaches paint. */
+#define COLOUR(sgr, component, option) \
+    "#{c" sgr ":#{s|^.*" component "=([^, ]+).*$|\\1|:#{E:" option "}}}"
+#define SELECTION "tree-mode-selection-style"
+#define ATTR(name, code) "#{?#{m/r:(^|#,)" name "(#,|$),#{E:" SELECTION "}},\033[" code "m,}"
 static bool snapshot(bool announce)
 {
     int fds[2];
@@ -139,7 +148,13 @@ static bool snapshot(bool announce)
     }
     cmd[n++] = "display-message"; cmd[n++] = "-p"; cmd[n++] = "-t"; cmd[n++] = (char *)self;
     cmd[n++] = "#{session_id}\t#{window_id}\t#{?#{==:#{@sidebar-expand-windows},off},0,1}"
-               "\t#{?#{==:#{@sidebar-expand-panes},off},0,1}\t#{@sidebar-visit-session}";
+               "\t#{?#{==:#{@sidebar-expand-panes},off},0,1}\t#{@sidebar-visit-session}\n"
+               COLOUR("b", "bg", "tree-mode-border-style") "\t"
+               COLOUR("f", "fg", "tree-mode-border-style") "\t#{cf:themegreen}\t"
+               COLOUR("f", "fg", "window-status-style") "\t#{cf:themelightgrey}\t"
+               COLOUR("f", "fg", SELECTION) COLOUR("b", "bg", SELECTION)
+               ATTR("bold", "1") ATTR("dim", "2") ATTR("italics", "3")
+               ATTR("underscore", "4") ATTR("reverse", "7");
     /* Consume the activation in the same tmux queue as the snapshot. Ordinary
        refreshes (renames, layout changes) must not move a manually placed cursor. */
     cmd[n++] = ";"; cmd[n++] = "set-option"; cmd[n++] = "-wqu"; cmd[n++] = "-t";
@@ -182,6 +197,8 @@ static bool load(bool announce, long *visit_session)
     windows_open = !strcmp(f[2], "1");
     panes_open = !strcmp(f[3], "1");
     *visit_session = object_id(f[4], '$');
+    line = strtok_r(NULL, "\n", &save);
+    if (!line || !fields(line, palette, NCOLOURS)) return false;
     while ((line = strtok_r(NULL, "\n", &save))) {
         if (!fields(line, f, 8)) return false;
         if (!strcmp(f[2], self)) continue; /* split-window can precede the marker. */
@@ -329,8 +346,10 @@ static void paint(void)
     for (size_t i = top; i < nrows && i - top < (size_t)LINES; i++) {
         struct row r = rows[i];
         struct pane *p = &panes[r.target];
-        printf("\033[%zu;1H\033[2K", i - top + 1);
-        if (i == cursor) fputs("\033[7m", stdout);
+        bool selected = i == cursor;
+        printf("\033[%zu;1H\033[0m%s", i - top + 1, palette[BACKGROUND]);
+        fputs(selected ? (*palette[SELECTED] ? palette[SELECTED] : "\033[7m") : palette[GUIDE], stdout);
+        fputs("\033[2K", stdout);
         int space = COLS;
         const char *window = r.work_name ? p->command : p->window;
         if (r.parent != root) {
@@ -345,10 +364,15 @@ static void paint(void)
             space -= label(":", space);
         }
         const char *text = r.key.w < 0 ? p->session : r.key.p < 0 ? window : p->command;
+        if (!selected) {
+            enum colour_role role = r.key.w < 0 ? SESSION_FG : r.key.p < 0 ? WINDOW_FG : PANE_FG;
+            fputs(*palette[role] ? palette[role] : "\033[39m", stdout);
+        }
         label(*text ? text : "?", space);
-        if (i == cursor) fputs("\033[0m", stdout);
     }
-    if (nrows - top < (size_t)LINES) printf("\033[%zu;1H\033[J", nrows - top + 1);
+    if (nrows - top < (size_t)LINES)
+        printf("\033[%zu;1H\033[0m%s\033[J", nrows - top + 1, palette[BACKGROUND]);
+    fputs("\033[0m", stdout);
     fflush(stdout);
 }
 

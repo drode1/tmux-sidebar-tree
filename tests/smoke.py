@@ -45,12 +45,13 @@ def smoke(socket):
         return tmux('list-panes', '-t', window, '-f', '#{@sidebar-ready}', '-F', '#{pane_id}')
 
     def capture(pane):
-        return tmux('capture-pane', '-p', '-t', pane)
+        return '\n'.join(line.rstrip() for line in tmux('capture-pane', '-p', '-t', pane).splitlines()).rstrip()
 
     def highlighted(pane):
-        lines = tmux('capture-pane', '-ep', '-t', pane)
-        match = re.search(r'\x1b\[7m([^\x1b\n]*)', lines)
-        return match[1].rstrip() if match else None
+        for line in tmux('capture-pane', '-ep', '-t', pane).splitlines():
+            if '48;2;18;52;86m' in line:
+                return re.sub(r'\x1b\[[0-9;]*m', '', line).rstrip()
+        return None
 
     def open_tree():
         return until(tree, bool, 'sidebar started')
@@ -94,6 +95,10 @@ def smoke(socket):
         tmux('select-pane', '-t', p0, '-T', 'sleep')
         tmux('select-pane', '-t', p1, '-T', 'tail')
         tmux('set', '-g', 'prefix', 'C-q')
+        tmux('set', '-g', '@selection-bg', '#123456')
+        tmux('set', '-g', 'tree-mode-selection-style', 'fg=#abcdef,bold,bg=#{@selection-bg}')
+        tmux('set', '-g', 'tree-mode-border-style', 'bg=#151617,fg=colour208')
+        tmux('set', '-g', 'window-status-style', 'fg=#56789a')
         subprocess.run(['sh', str(ROOT / 'sidebar.tmux'), socket], env=ENV, check=True, timeout=10)
         until(lambda: tree('beta:solo'), lambda s: s == legacy, 'upgrade empty sidebar in place')
         client = subprocess.Popen([*base, 'attach-session', '-t', 'alpha'], env=ENV,
@@ -110,6 +115,14 @@ def smoke(socket):
             '│ └─' + prop(p1, '#{pane_index}') + ':tail',
             '└─editor', '▾ beta', '└─solo',
         ], rows
+        until(lambda: highlighted(side), lambda row: row == '├─▾ work', 'tmux selection background')
+        painted = tmux('capture-pane', '-ep', '-t', side)
+        assert all(s in painted for s in ('38;2;171;205;239m', '38;2;86;120;154m',
+                                           '38;5;208m', '48;2;21;22;23m')), repr(painted)
+        tmux('set', '-g', 'window-status-style', 'fg=#123abc')
+        tmux('send-keys', '-t', side, 'r')
+        until(lambda: tmux('capture-pane', '-ep', '-t', side), lambda s: '38;2;18;58;188m' in s,
+              'theme refresh without restarting the pane')
         decorated = '\ue0b0 工作'
         tmux('rename-window', '-t', 'beta:solo', decorated)
         until(lambda: capture(side), lambda s: '└─' + decorated in s.splitlines(), 'wide window label')
