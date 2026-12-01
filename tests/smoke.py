@@ -600,6 +600,7 @@ def smoke(socket):
         until(lambda: prop(current, '#{pane_id}'), lambda p: p == side, 'focus sidebar for closing')
         def confirm_close(label, kind, obj, answer):
             choose(side, label, None)
+            until(lambda: highlighted(side), lambda row: row and row.endswith(label), 'selected ' + label)
             pos = len(output)
             prefix(b'x')
             prompt = f'Close {kind} {obj}'.encode()
@@ -610,6 +611,7 @@ def smoke(socket):
         assert prop('alpha:editor', '#{window_id}') == editor
         confirm_close('editor', 'window', editor, b'y')
         until(lambda: tmux('list-windows', '-t', 'alpha', '-F', '#{window_id}').splitlines(), lambda ids: editor not in ids, 'only selected window closed')
+        until(lambda: capture(side), lambda screen: 'editor' not in screen, 'closed window removed from sidebar')
         beta = prop(beta_win, '#{session_id}')
         confirm_close('▾ beta', 'session', beta, b'y')
         until(lambda: tmux('list-sessions', '-F', '#{session_id}').splitlines(), lambda ids: beta not in ids, 'selected session closed')
