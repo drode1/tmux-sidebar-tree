@@ -14,7 +14,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wchar.h>
@@ -36,11 +35,12 @@ struct row {
 struct fold { struct key key; bool open; };
 
 /* Keep private codes clear of ncurses' extended terminfo keys. */
-enum { DIGIT_KEYS = 10, META_KEYS = 26, META_A = 0x1000 };
+enum { DIGIT_KEYS = 10, META_KEYS = 26, META_A = 0x1000, PAINT_ACK = META_A + META_KEYS };
 
 static const char *script, *self, *meta_shortcuts;
 static char *socket_path, *data;
 static struct key source;
+static long preview_session, preview_ticket, pending_ack, painted_ticket;
 static bool windows_open, panes_open, shortcuts_enabled;
 static struct pane *panes;
 static struct row *rows;
@@ -171,7 +171,7 @@ static bool snapshot(bool announce)
     cmd[n++] = "#{session_id}\t#{window_id}\t#{?#{==:#{@sidebar-expand-windows},off},0,1}"
                "\t#{?#{==:#{@sidebar-expand-panes},off},0,1}"
                "\t#{?#{==:#{@sidebar-shortcuts},on},1,0}\t#{@sidebar-meta-shortcuts}"
-               "\t#{@sidebar-visit-session}\n"
+               "\t#{@sidebar-visit-session}\t#{@sidebar-preview}\t#{pane_width}\t#{pane_height}\n"
                COLOUR("b", "bg", "tree-mode-border-style") "\t"
                COLOUR("f", "fg", "tree-mode-border-style") "\t#{cf:themegreen}\t"
                COLOUR("f", "fg", "window-status-style") "\t#{cf:themelightgrey}\t"
@@ -213,7 +213,7 @@ static bool load(bool announce, long *visit_session)
     if (!snapshot(announce)) return false;
     char *save, *line = strtok_r(data, "\n", &save);
     char *f[10];
-    if (!line || !fields(line, f, 7)) return false;
+    if (!line || !fields(line, f, 10)) return false;
     source = (struct key){object_id(f[0], '$'), object_id(f[1], '@'), -1};
     if (source.s < 0 || source.w < 0) return false;
     windows_open = !strcmp(f[2], "1");
@@ -223,6 +223,11 @@ static bool load(bool announce, long *visit_session)
     meta_shortcuts = f[5];
     direct_keys = DIGIT_KEYS + strlen(meta_shortcuts);
     *visit_session = object_id(f[6], '$');
+    if (sscanf(f[7], "$%ld:%ld", &preview_session, &preview_ticket) != 2) preview_ticket = 0;
+    int cols = atoi(f[8]), lines = atoi(f[9]);
+    /* Otherwise getch() may clear our frame before returning the paint ACK. */
+    if (cols && lines && (cols != COLS || lines != LINES) && resizeterm(lines, cols) != ERR)
+        refresh();
     line = strtok_r(NULL, "\n", &save);
     if (!line || !fields(line, palette, NCOLOURS)) return false;
     while ((line = strtok_r(NULL, "\n", &save))) {
@@ -330,6 +335,7 @@ static void reload(bool announce, bool follow_visit)
         return;
     }
     error = NULL;
+    if (preview_ticket) visit_session = preview_session;
     bool reveal = follow_visit && visit_session >= 0;
     if (reveal) wanted = (struct key){visit_session, source.w, -1};
     build(wanted.s < 0 ? source : wanted, reveal);
@@ -421,7 +427,9 @@ static void paint(void)
             enum colour_role role = r.key.w < 0 ? SESSION_FG : r.key.p < 0 ? WINDOW_FG : PANE_FG;
             fputs(*palette[role] ? palette[role] : "\033[39m", stdout);
         }
-        if (r.key.w >= 0 && r.key.p < 0 && *p->alert_marks) {
+        /* tmux clears the destination's alerts when the client enters it. */
+        bool arriving = preview_ticket && r.key.s == preview_session && r.key.w == source.w;
+        if (r.key.w >= 0 && r.key.p < 0 && *p->alert_marks && !arriving) {
             /* Leave room for the marks even when the window name is clipped. */
             fputs(p->alert_style, stdout);
             int used = label(*text ? text : "?", space - (int)strlen(p->alert_marks) - 1);
@@ -434,7 +442,23 @@ static void paint(void)
     if (nrows - top < (size_t)LINES)
         printf("\033[%zu;1H\033[0m%s\033[J", nrows - top + 1, palette[BACKGROUND]);
     fputs("\033[0m", stdout);
+    if (preview_ticket && !pending_ack && preview_ticket != painted_ticket) {
+        /* tmux replies after parsing the preceding output into the pane grid. */
+        pending_ack = preview_ticket;
+        fputs("\033[5n", stdout);
+    }
     fflush(stdout);
+}
+
+static void acknowledge_paint(void)
+{
+    if (!pending_ack) return;
+    painted_ticket = pending_ack;
+    pending_ack = 0;
+    char event[64];
+    snprintf(event, sizeof event, "@sidebar-painted-%ld", painted_ticket);
+    char *cmd[] = {"tmux", "-S", socket_path, "set-hook", "-E", event, NULL};
+    (void)succeeded(start(cmd, -1, -1));
 }
 
 static void activate(char *action, const char *failure)
@@ -556,6 +580,11 @@ int main(int argc, char **argv)
             return 1;
         }
     }
+    if (define_key("\033[0n", PAINT_ACK) == ERR) {
+        endwin();
+        fputs("sidebar-tree: cannot register paint acknowledgement\n", stderr);
+        return 1;
+    }
     refresh();
     if (!subscribe()) { endwin(); perror("sidebar-tree: signals"); return 1; }
     reload(true, true);
@@ -566,15 +595,16 @@ int main(int argc, char **argv)
         if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) break;
         if (fds[0].revents & POLLIN) {
             int ch;
-            while ((ch = getch()) != ERR) keypress(ch);
-            paint();
+            bool input = false;
+            while ((ch = getch()) != ERR) {
+                if (ch == PAINT_ACK) acknowledge_paint();
+                else { keypress(ch); input = true; }
+            }
+            if (input || (preview_ticket && preview_ticket != painted_ticket)) paint();
         }
         if (fds[1].revents & POLLIN) {
             char bytes[128];
             while (read(wake_pipe[0], bytes, sizeof bytes) > 0) {}
-            struct winsize size;
-            if (ioctl(STDIN_FILENO, TIOCGWINSZ, &size) == 0 && size.ws_row && size.ws_col &&
-                (size.ws_row != LINES || size.ws_col != COLS)) resizeterm(size.ws_row, size.ws_col);
             reload(false, true);
             paint();
         }

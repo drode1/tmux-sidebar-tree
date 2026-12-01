@@ -55,11 +55,14 @@ def smoke(socket):
     def capture(pane):
         return '\n'.join(line.rstrip() for line in tmux('capture-pane', '-p', '-t', pane).splitlines()).rstrip()
 
-    def highlighted(pane):
-        for line in tmux('capture-pane', '-ep', '-t', pane).splitlines():
+    def selected_row(painted):
+        for line in painted.splitlines():
             if '48;2;18;52;86m' in line:
                 return re.sub(r'\x1b\[[0-9;]*m', '', line).rstrip()
         return None
+
+    def highlighted(pane):
+        return selected_row(tmux('capture-pane', '-ep', '-t', pane))
 
     def open_tree():
         return until(tree, bool, 'sidebar started')
@@ -115,6 +118,15 @@ def smoke(socket):
         subprocess.run(['sh', str(ROOT / 'sidebar.tmux'), socket], env=ENV, check=True, timeout=10)
         assert binding('prefix', 'w') == stock_chooser
         until(lambda: tree('beta:solo'), lambda s: s == legacy, 'upgrade empty sidebar in place')
+        old_tree_pid = prop(legacy, '#{pane_pid}')
+        work_pid = prop('beta:solo', '#{pane_pid}')
+        # An already running viewer from a release with no build stamp.
+        tmux('set', '-pu', '-t', legacy, '@sidebar-pane-build')
+        reload_config()
+        until(lambda: (tree('beta:solo'), prop(legacy, '#{pane_pid}')),
+              lambda state: state[0] == legacy and state[1] and state[1] != old_tree_pid,
+              'outdated sidebar process replaced in the same pane')
+        assert prop('beta:solo', '#{pane_pid}') == work_pid
         client = subprocess.Popen([*base, 'attach-session', '-t', 'alpha'], env=ENV,
                                   stdin=slave, stdout=slave, stderr=slave)
         side = open_tree()
@@ -272,10 +284,12 @@ def smoke(socket):
         until(lambda: capture(editor_pane).splitlines(), lambda lines: '3 stays in the work pane' in lines,
               'unprefixed digit reaches the focused application')
 
+        editor_tree_pid = prop(editor_side, '#{pane_pid}')
         tmux('set', '-g', '@sidebar-shortcuts', 'off')
         reload_config()
         until(lambda: capture(editor_side).splitlines(), lambda lines: '└─editor' in lines,
               'reload hides hints without restarting the sidebar')
+        assert prop(editor_side, '#{pane_pid}') == editor_tree_pid
         focus_for_jump(editor_side)
         choose(editor_side, '└─editor', None)
         until(lambda: highlighted(editor_side), lambda row: row == '└─editor', 'window row with hints off')
@@ -639,13 +653,18 @@ def smoke(socket):
         tmux('set', '-w', '-t', win, 'pane-scrollbars', 'on')
         subprocess.run(['sh', str(ROOT / 'sidebar.sh'), 'auto', socket, win], env=ENV, check=True, timeout=4)
         preview_side = until(lambda: tree(win), bool, 'sidebar ready in detached session')
+        choose(preview_side, '▾ alpha', None)
+        until(lambda: highlighted(preview_side), lambda row: row == '[0] ▾ alpha', 'old cursor in the detached tree')
         tmux('set-hook', '-g', 'client-session-changed[smoke]',
-             "set-option -gF @test-enter-layout '#{window_layout}'")
+             "set-option -gF @test-enter-layout '#{window_layout}' ; "
+             f"capture-pane -e -b sidebar-entry -t {preview_side}")
         prefix(b'o')
         until(lambda: prop(current, '#{pane_id}'), lambda p: p == side, 'focus tree for preview')
         start = len(output)
         choose(side, '▾ preview')
         until(client_target, lambda target: target == f'{preview}:{win}.{front}', 'switch to preview session')
+        selected = selected_row(tmux('show-buffer', '-b', 'sidebar-entry'))
+        assert selected and selected.endswith('▾ display'), ('first frame exposed the detached tree cursor', selected)
         until(lambda: b'FRONT_PREVIEW' in output[start:], bool, 'front pane shown in the PTY')
         assert b'UNDER_PREVIEW' not in output[start:], 'the PTY displayed the covered pane'
 
@@ -670,6 +689,18 @@ def smoke(socket):
         updates = [layout_geometry(layout) for layout in tmux('show', '-gv', '@test-fit-layout').split('|') if layout]
         assert [layout for layout in updates if layout[2][2] == 38] == [expected]
         assert client_target() == f'{preview}:{win}.{front}'
+
+        # Navigation still works if an old or stopped viewer cannot paint.
+        tmux('switch-client', '-t', f'{session}:{current}.{work}')
+        focus_for_jump(side)
+        preview_pid = int(prop(preview_side, '#{pane_pid}'))
+        os.kill(preview_pid, signal.SIGSTOP)
+        try:
+            choose(side, '▾ preview')
+            until(client_target, lambda target: target == f'{preview}:{win}.{front}',
+                  'switch without waiting indefinitely for a stopped sidebar')
+        finally:
+            os.kill(preview_pid, signal.SIGCONT)
         print('PASS: sidebar navigation and shortcuts, singleton tab name, n creates window, N cancels or creates named session')
     finally:
         subprocess.run([*base, 'kill-server'], env=ENV, stderr=subprocess.DEVNULL)

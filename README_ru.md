@@ -12,7 +12,7 @@
 
 ```sh
 mkdir -p "$HOME/.config/tmux/plugins"
-git clone --branch 0.1.15 https://github.com/drode1/tmux-sidebar-tree.git \
+git clone --branch 0.1.16 https://github.com/drode1/tmux-sidebar-tree.git \
   "$HOME/.config/tmux/plugins/tmux-sidebar-tree"
 ```
 
@@ -34,7 +34,7 @@ run-shell 'sh "$HOME/.config/tmux/plugins/tmux-sidebar-tree/sidebar.tmux" #{q:so
 tmux source-file ~/.tmux.conf
 ```
 
-При первой загрузке плагин собирает `sidebar-tree` локально. При последующих загрузках `make` пересобирает программу только при необходимости. Перезапускать сервер tmux не нужно.
+При первой загрузке плагин собирает `sidebar-tree` локально. При последующих загрузках программа пересобирается только при необходимости. Если исполняемый файл изменился, перечитывание конфигурации обновит процессы sidebar в тех же панелях. Рабочие панели и сервер tmux продолжат работу.
 
 ## Настройки
 

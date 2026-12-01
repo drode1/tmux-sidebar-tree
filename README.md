@@ -12,7 +12,7 @@ Clone the release into a directory named `tmux-sidebar-tree`:
 
 ```sh
 mkdir -p "$HOME/.config/tmux/plugins"
-git clone --branch 0.1.15 https://github.com/drode1/tmux-sidebar-tree.git \
+git clone --branch 0.1.16 https://github.com/drode1/tmux-sidebar-tree.git \
   "$HOME/.config/tmux/plugins/tmux-sidebar-tree"
 ```
 
@@ -34,7 +34,7 @@ Reload from a shell inside tmux. Use the path to the configuration file you edit
 tmux source-file ~/.tmux.conf
 ```
 
-The first load builds `sidebar-tree` locally. Later loads run `make` again, which rebuilds the binary only when needed. You do not need to restart the tmux server.
+The first load builds `sidebar-tree` locally. Later loads rebuild it only when needed. If the executable changes, reloading replaces the running sidebar processes in place. Work panes and the tmux server stay running.
 
 ## Options
 

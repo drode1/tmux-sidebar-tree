@@ -33,14 +33,16 @@ my @size_fields = ('#{window_width}', '#{window_height}', '#{@sidebar-width-px}'
 my @layout_fields = ($identity, '#{P:#{?@sidebar-tree,#{pane_id},}}',
     '#{pane_id}', '#{window_layout}', '#{@sidebar-view-layout}', '#{@sidebar-view-pane}',
     '#{window_zoomed_flag}', '#{window_modal_pane}', '#{P:#{?#{==:#{pane-border-lines},none},#{pane_id}|,}}');
+my @pick_fields = ('#{window-size}', '#{status}', '#{window_active_clients}',
+    '#{P:#{?#{&&:#{@sidebar-ready},#{==:#{pane_current_command},sidebar-tree}},#{pane_pid},}}');
 my @args = ('display-message', '-p', '-t', $target, join "\t", @size_fields,
-    ($action eq 'width' ? () : @layout_fields), ($switch ? ('#{window-size}', '#{status}') : ()));
+    ($action eq 'width' ? () : @layout_fields), ($switch ? @pick_fields : ()));
 push @args, ';', 'list-clients', '-F',
     "#{client_name}\t#{client_width}\t#{client_height}\t#{client_cell_width}\t#{client_flags}" if $switch;
 my ($line, @clients) = tmux_lines(@args);
 exit 1 unless defined $line;
 my ($w, $h, $px, $window_cell, $active_cell, $signature, $tree, $focus, $live, $saved,
-    $shown, $zoom, $modal, $borderless, $size_policy, $status) = split /\t/, $line, -1;
+    $shown, $zoom, $modal, $borderless, $size_policy, $status, $visible, $preview_pid) = split /\t/, $line, -1;
 my $cell_width = $active_cell || $window_cell || 8;
 
 sub requested_width {
@@ -209,12 +211,30 @@ if ($action eq 'restore' || ($action eq 'fit' && $shown && (!$same || !$left || 
     my $width = requested_width($w);
     push @cmd, "resize-pane -t $tree -x $width" if $width && $left != $width;
 }
+my $paint_event;
+if ($switch && !$visible && $preview_pid) {
+    # Prepare only an unseen tree. A visible tree may be handling a pick
+    # itself, and its cursor belongs to the client already using it.
+    $paint_event = "\@sidebar-painted-$$";
+    push @cmd, "set-option -p -t $tree \@sidebar-preview ".quote_arg("$session:$$"),
+        "run-shell -b ".quote_arg("kill -USR1 $preview_pid 2>/dev/null || :"),
+        'display-message -p waiting', "wait-for -E $paint_event",
+        "set-option -pqu -t $tree \@sidebar-preview";
+}
 push @cmd, 'switch-client -c '.quote_arg($client)." -t $target.$pick" if $switch;
 exit 0 unless @cmd;
 
 # Check pane IDs and the size used by the snapshot before applying a layout.
 push @cmd, 'display-message -p applied';
-my ($applied) = tmux_lines('if-shell', '-F', '-t', $target, $guard, join(' ; ', @cmd));
+open my $out, '-|', @tmux, 'if-shell', '-F', '-t', $target, $guard, join(' ; ', @cmd) or die $!;
+my $applied = <$out>;
+if (defined($applied) && $applied eq "waiting\n") {
+    # A stopped or outdated renderer must not prevent the client switching.
+    require IO::Select;
+    tmux_lines('set-hook', '-E', $paint_event) unless IO::Select->new($out)->can_read(0.25);
+    $applied = <$out>;
+}
+close $out or exit 1;
 exit 0 if $action eq 'fit' && !defined $applied;
-die "sidebar: window changed\n" unless defined $applied && $applied eq 'applied';
+die "sidebar: window changed\n" unless defined $applied && $applied eq "applied\n";
 PERL

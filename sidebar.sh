@@ -25,6 +25,9 @@ notify() {
 case $action in
     notify) notify; exit 0 ;;
     reload)
+        if [ -x "$dir/sidebar-tree" ]; then
+            t set-option -g @sidebar-build "$(cksum < "$dir/sidebar-tree")"
+        fi
         sh "$dir/keys.sh" "$socket"
         # tmux handles root bindings before forwarding Alt keys to the tree.
         meta_shortcuts=$(t list-keys -T root -F '#{key_string}' | LC_ALL=C awk '
@@ -194,7 +197,7 @@ if [ "$action" = auto ]; then
 fi
 [ "$action" != update ] || [ -n "$tree" ] || exit 0
 
-if [ -z "$tree" ] || [ -z "$(t display -pt "$tree" '#{pane_pid}')" ]; then
+if [ -z "$tree" ] || [ "$(t display -pt "$tree" '#{&&:#{pane_pid},#{==:#{@sidebar-pane-build},#{@sidebar-build}}}')" != 1 ]; then
     if [ ! -x "$dir/sidebar-tree" ]; then
         t display-message "Sidebar: выполните make -C '$dir'"
         exit 1
@@ -209,8 +212,10 @@ if [ -z "$tree" ] || [ -z "$(t display -pt "$tree" '#{pane_pid}')" ]; then
         tree=$(t split-window -bdhf -l "$width" -t "$window" -P -F '#{pane_id}' '')
         t set-option -p -t "$tree" @sidebar-tree tree \; set-option -wu -t "$window" @sidebar-hidden
     fi
-    # Сначала ставим маркер, затем запускаем UI в новой или старой пустой pane.
-    t respawn-pane -k -t "$tree" "$dir/sidebar-tree" "$0"
+    # Updating the executable does not replace the process in an existing pane.
+    t set-option -pF -t "$tree" @sidebar-pane-build '#{@sidebar-build}' \; \
+        set-option -pqu -t "$tree" @sidebar-ready \; \
+        respawn-pane -k -t "$tree" "$dir/sidebar-tree" "$0"
 fi
 case $action in
     update)
