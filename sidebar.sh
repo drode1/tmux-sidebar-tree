@@ -138,6 +138,11 @@ t wait-for -L "$lock"
 trap 't wait-for -U "$lock"' EXIT
 
 if [ "$action" = resize ]; then sh "$dir/view.sh" resize "$socket" "$window"; exit; fi
+if [ "$action" = restore ]; then
+    sh "$dir/view.sh" restore "$socket" "$window"
+    t select-pane -t "$4"
+    exit
+fi
 if [ "$action" = zoom ]; then
     pane=$4
     if [ "$(t display -pt "$pane" '#{window_id}:#{@sidebar-tree}')" != "$window:" ]; then exit 0; fi

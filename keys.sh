@@ -100,3 +100,20 @@ for mode in explicit auto; do
         t set -g "@sidebar-bound-$action" "$key" ';' set -g "@sidebar-saved-$action" "$saved" ';' set -g "@sidebar-note-$action" "$note" ';' set -g "@sidebar-installed-$action" "$(command_of "$table" "$key")"
     done
 done
+
+# The sidebar zoom uses floating panes. Restore the work layout before native
+# splits, not in a layout hook after tmux has already split the overlay.
+restore='sh #{q:@sidebar-script} restore #{q:socket_path} #{window_id} #{pane_id}'
+for key in - _ '"' %; do
+    cmd=$(command_of prefix "$key")
+    case $cmd in
+        split-window|'split-window -'[hv]|'split-window -c "#{pane_current_path}"'|'split-window -'[hv]' -c "#{pane_current_path}"') ;;
+        *) continue ;;
+    esac
+    meta=$(t list-keys -T prefix -F '#{key_repeat}#{key_note}' -- "$key")
+    set --
+    case $meta in 1*) set -- -r ;; esac
+    note=${meta#?}
+    [ -z "$note" ] || set -- "$@" -N "$note"
+    t bind-key -T prefix "$@" -- "$key" "if-shell -F '#{&&:#{@sidebar-view-pane},#{!:#{@sidebar-tree}}}' { if-shell '$restore' { $cmd } } { $cmd }"
+done

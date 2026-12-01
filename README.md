@@ -12,7 +12,7 @@ Clone the release into a directory named `tmux-sidebar-tree`:
 
 ```sh
 mkdir -p "$HOME/.config/tmux/plugins"
-git clone --branch 0.1.12 https://github.com/drode1/tmux-sidebar-tree.git \
+git clone --branch 0.1.13 https://github.com/drode1/tmux-sidebar-tree.git \
   "$HOME/.config/tmux/plugins/tmux-sidebar-tree"
 ```
 
@@ -81,6 +81,8 @@ set -g @sidebar-key-close off
 ```
 
 In Neovim the four directions send `C-h`, `C-j`, `C-k` and `C-l`, respectively, even if you choose different tmux keys. This lets smart-splits handle editor navigation first. In other applications, if no navigation action applies at an edge, the application receives the key you actually pressed. The stock Oh My Tmux `C-l` still clears scrollback at the right edge outside Neovim.
+
+From a zoomed work pane, standard tmux split keys (`"` and `%`) and Oh My Tmux split keys (`-` and `_`) restore the work layout before splitting. The new pane opens in the requested direction without rearranging the other panes.
 
 The tree viewer itself handles the following keys when focused. These are not tmux bindings: the eight options above do not remap them.
 

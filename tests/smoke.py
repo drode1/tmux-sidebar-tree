@@ -102,6 +102,8 @@ def smoke(socket):
         tmux('select-pane', '-t', p1, '-T', 'tail')
         tmux('set', '-g', 'prefix', 'C-q')
         tmux('set', '-g', 'prefix2', 'C-a')
+        tmux('bind-key', '-', 'split-window', '-v', '-c', '#{pane_current_path}')
+        tmux('bind-key', '_', 'split-window', '-h')
         stock_focus = binding('prefix', 'o')
         stock_chooser = binding('prefix', 'w')
         tmux('set', '-g', '@selection-bg', '#123456')
@@ -414,6 +416,38 @@ def smoke(socket):
         prefix(b'z')
         until(lambda: prop(p1, geom), lambda v: v == work_geometry, 'restore work area')
         assert prop(side, geom) == tree_geometry
+
+        # A selected work pane can be floating in the zoomed view. Split the
+        # original work area, not the overlay, with four existing work panes.
+        extra = [tmux('split-window', '-dhP', '-F', '#{pane_id}', '-t', p0, '/bin/sleep', '120')
+                 for _ in range(2)]
+        unaffected = {p: prop(p, geom) for p in (side, p0, *extra)}
+        for key in (b'-', b'_', b'"', b'%'):
+            tmux('select-pane', '-t', p1)
+            x, y, w, h = map(int, prop(p1, geom).split(','))
+            prefix(b'o')
+            until(lambda: prop(main, '#{pane_id}'), lambda p: p == side, 'focus tree before split')
+            choose(side, 'tail')
+            until(lambda: prop(main, '#{pane_id} #{@sidebar-view-pane}'),
+                  lambda state: state == f'{p1} {p1}', 'select zoomed work pane before split')
+            prefix(key)
+            created = until(lambda: prop(main, '#{pane_id}'),
+                            lambda p: p and p != p1 and p not in unaffected, 'create split ' + repr(key))
+            assert not prop(main, '#{@sidebar-view-pane}')
+            assert prop(created, '#{pane_floating_flag}') == '0'
+            a, b, c, d = map(int, prop(p1, geom).split(','))
+            new_geom = tuple(map(int, prop(created, geom).split(',')))
+            if key in (b'-', b'"'):
+                assert (a, b, c) == (x, y, w) and d < h
+                assert new_geom == (x, y + d + 1, w, h - d - 1), new_geom
+            else:
+                assert (a, b, d) == (x, y, h) and c < w
+                assert new_geom == (x + c + 1, y, w - c - 1, h), new_geom
+            assert {p: prop(p, geom) for p in unaffected} == unaffected
+            tmux('kill-pane', '-t', created)
+        for pane in extra:
+            tmux('kill-pane', '-t', pane)
+        tmux('select-pane', '-t', p1)
         pids = [prop(p, '#{pane_pid}') for p in (p0, p1)]
         for pane, name in ((p0, 'sleep'), (p1, 'tail')):
             prefix(b'o')
