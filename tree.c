@@ -29,7 +29,7 @@ struct pane {
 };
 struct row {
     struct key key;
-    size_t target, parent, shortcut;
+    size_t target, parent, windows_seen;
     bool branch, open, last, work_name;
 };
 struct fold { struct key key; bool open; };
@@ -267,10 +267,10 @@ static size_t add(struct key key, size_t target, size_t parent, bool branch)
         open = i < nfolds ? folds[i].open : (key.w < 0 ? windows_open : panes_open);
     }
     rows = reserve(rows, &row_cap, nrows + 1, sizeof *rows);
-    /* Pane rows share their window's slot. Only the window draws its hint. */
-    size_t shortcut = key.p < 0 ? nshortcuts++ : nshortcuts - 1;
+    /* The count increases only at window rows, so jump can binary-search it. */
+    if (key.w >= 0 && key.p < 0) nshortcuts++;
     rows[nrows] = (struct row){.key=key, .target=target, .parent=parent,
-                               .shortcut=shortcut, .branch=branch, .open=open};
+                               .windows_seen=nshortcuts, .branch=branch, .open=open};
     return nrows++;
 }
 
@@ -374,8 +374,8 @@ static int label(const char *s, int columns)
 static void paint_shortcut(const struct row *r, int width)
 {
     char hint[sizeof(size_t) * CHAR_BIT + 4] = "";
-    if (r->key.p < 0) {
-        size_t i = r->shortcut;
+    if (r->key.w >= 0 && r->key.p < 0) {
+        size_t i = r->windows_seen - 1;
         if (i < DIGIT_KEYS) snprintf(hint, sizeof hint, "[%zu]", i);
         else if (i < direct_keys) snprintf(hint, sizeof hint, "[M-%c]", meta_shortcuts[i - DIGIT_KEYS]);
         else snprintf(hint, sizeof hint, "[/%0*zu]", overflow_digits, i);
@@ -509,10 +509,10 @@ static bool jump(int ch)
     size_t lo = 0, hi = nrows;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
-        if (rows[mid].shortcut < slot) lo = mid + 1;
+        if (rows[mid].windows_seen <= slot) lo = mid + 1;
         else hi = mid;
     }
-    cursor = lo; /* The first row with this slot is the session or window. */
+    cursor = lo; /* Only a window row can increase windows_seen past slot. */
     activate("pick", "Pick failed");
     return true;
 }

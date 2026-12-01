@@ -45,7 +45,7 @@ The first load builds `sidebar-tree` locally. Later loads rebuild it only when n
 | `@sidebar-width-px` | `450` | Width in pixels, excluding the divider. The plugin rounds to whole columns and uses 8 px per column if tmux has no cell size. |
 | `@sidebar-expand-windows` | `on` | Expand each session to show its windows. |
 | `@sidebar-expand-panes` | `on` | Expand each window to show its panes. This also applies when you expand a session manually. |
-| `@sidebar-shortcuts` | `on` | Show and enable direct shortcuts for session and window rows. Set to `off` and reload the configuration to hide and disable them. |
+| `@sidebar-shortcuts` | `on` | Show and enable direct shortcuts for window rows. Set to `off` and reload the configuration to hide and disable them. |
 
 The expansion options set the initial state. After changing them, reload the configuration and reopen the tree. A window with one work pane has no pane rows: select the window itself. A window with two or more work panes lists them as children. The sidebar does not count as a work pane.
 
@@ -92,12 +92,12 @@ The tree viewer itself handles the following keys when focused. These are not tm
 | `→` or `l` | Expand a branch or move to its first child. |
 | `←` or `h` | Collapse a branch or move to its parent. |
 | `Enter` | Switch to the highlighted target. |
-| Shown shortcut, such as `[2]` or `[M-a]` | Switch directly to that session or window without pressing `Enter`. |
+| Shown shortcut, such as `[2]` or `[M-a]` | Switch directly to that window without pressing `Enter`. |
 | `n` | On a session or window row, create a window in that session and switch to it. |
 | `N` | Create a named session and switch to it. `Enter` confirms the name, `Ctrl-c` cancels. |
 | `r` | Refresh the tree. |
 
-Shortcuts work only while the sidebar has focus and need no tmux prefix. Press `0` through `9` for the first ten session or window rows in tree order, then `Alt+a` through `Alt+z`. The sidebar skips Alt keys that tmux already handles without a prefix. For a hint such as `[/36]`, press `/` and the digits shown. Rows inside collapsed sessions and individual pane rows do not count. The hints are not tmux window indexes.
+Shortcuts work only while the sidebar has focus and need no tmux prefix. Press `0` through `9` for the first ten window rows in tree order across sessions, then `Alt+a` through `Alt+z`. The sidebar skips Alt keys that tmux already handles without a prefix. For a hint such as `[/36]`, press `/` and the digits shown. Session rows, windows in collapsed sessions and individual pane rows do not count. The hints are not tmux window indexes.
 
 ## Releases
 
