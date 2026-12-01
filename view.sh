@@ -148,5 +148,7 @@ push @cmd, 'display-message -p applied';
 open my $out, '-|', @tmux, 'if-shell', '-F', '-t', $win, $guard, join(' ; ', @cmd) or die $!;
 my $applied = <$out>;
 close $out or exit 1;
+# Изменение состава панелей уже поставило новый resize в очередь.
+exit 0 if $action eq 'resize' && !defined $applied;
 die "sidebar: pane list changed\n" unless defined $applied && $applied eq "applied\n";
 PERL
