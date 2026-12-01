@@ -103,11 +103,13 @@ def smoke(socket):
         tmux('set', '-g', 'prefix', 'C-q')
         tmux('set', '-g', 'prefix2', 'C-a')
         stock_focus = binding('prefix', 'o')
+        stock_chooser = binding('prefix', 'w')
         tmux('set', '-g', '@selection-bg', '#123456')
         tmux('set', '-g', 'tree-mode-selection-style', 'fg=#abcdef,bold,bg=#{@selection-bg}')
         tmux('set', '-g', 'tree-mode-border-style', 'bg=#151617,fg=colour208')
         tmux('set', '-g', 'window-status-style', 'fg=#56789a')
         subprocess.run(['sh', str(ROOT / 'sidebar.tmux'), socket], env=ENV, check=True, timeout=10)
+        assert binding('prefix', 'w') == stock_chooser
         until(lambda: tree('beta:solo'), lambda s: s == legacy, 'upgrade empty sidebar in place')
         client = subprocess.Popen([*base, 'attach-session', '-t', 'alpha'], env=ENV,
                                   stdin=slave, stdout=slave, stderr=slave)
@@ -118,12 +120,12 @@ def smoke(socket):
         rows = until(lambda: capture(side), lambda s: 'tail' in s and 'solo' in s, 'expanded tree')
         assert 'sleep' in rows and 'work' in rows and 'cat' not in rows, rows
         assert rows.splitlines() == [
-            '▾ alpha', '├─▾ work',
-            '│ ├─' + prop(p0, '#{pane_index}') + ':sleep',
-            '│ └─' + prop(p1, '#{pane_index}') + ':tail',
-            '└─editor', '▾ beta', '└─solo',
+            '[0] ▾ alpha', '[1] ├─▾ work',
+            '    │ ├─' + prop(p0, '#{pane_index}') + ':sleep',
+            '    │ └─' + prop(p1, '#{pane_index}') + ':tail',
+            '[2] └─editor', '[3] ▾ beta', '[4] └─solo',
         ], rows
-        until(lambda: highlighted(side), lambda row: row == '├─▾ work', 'tmux selection background')
+        until(lambda: highlighted(side), lambda row: row == '[1] ├─▾ work', 'tmux selection background')
         painted = tmux('capture-pane', '-ep', '-t', side)
         assert all(s in painted for s in ('38;2;171;205;239m', '38;2;86;120;154m',
                                            '38;5;208m', '48;2;21;22;23m')), repr(painted)
@@ -145,7 +147,7 @@ def smoke(socket):
             def row():
                 return next((line for line in tmux('capture-pane', '-ep', '-t', side).splitlines()
                              if 'solo' in line), '')
-            text = '└─solo' + suffix
+            text = '[4] └─solo' + suffix
             painted = until(row, lambda s: re.sub(r'\x1b\[[0-9;]*m', '', s).rstrip() == text, text)
             assert ('\x1b[5m' in painted) == blink, repr(painted)
             assert all(code in painted for code in colours), repr(painted)
@@ -171,9 +173,9 @@ def smoke(socket):
 
         decorated = '\ue0b0 工作'
         tmux('rename-window', '-t', 'beta:solo', decorated)
-        until(lambda: capture(side), lambda s: '└─' + decorated in s.splitlines(), 'wide window label')
+        until(lambda: capture(side), lambda s: '[4] └─' + decorated in s.splitlines(), 'wide window label')
         tmux('rename-window', '-t', 'beta:' + decorated, 'x')
-        until(lambda: capture(side), lambda s: '└─x' in s.splitlines(), 'short label without stale cells')
+        until(lambda: capture(side), lambda s: '[4] └─x' in s.splitlines(), 'short label without stale cells')
         tmux('rename-window', '-t', 'beta:x', 'solo')
         # Repeatable pane navigation must release the arrow keys on entry, not
         # after repeat-time. The layout lock must not gate focus in either direction.
@@ -216,15 +218,15 @@ def smoke(socket):
         prefix(b'o')
         until(lambda: prop(main, '#{pane_id}'), lambda p: p == side, 'focus before window switch')
         choose(side, '▾ alpha', 'Left')
-        until(lambda: highlighted(side), lambda row: row == '▸ alpha', 'fold selected session')
+        until(lambda: highlighted(side), lambda row: row == '[0] ▸ alpha', 'fold selected session')
         choose(side, '▾ beta', None)
         tmux('rename-window', '-t', 'beta:solo', 'renamed')
         until(lambda: capture(side), lambda s: 'renamed' in s, 'rename refresh')
-        assert highlighted(side) == '▾ beta'
+        assert highlighted(side) == '[1] ▾ beta', 'a folded session does not number its windows'
         tmux('rename-window', '-t', 'beta:renamed', 'solo')
         prefix(b'6')
         editor_side = until(lambda: tree('alpha:6'), bool, 'window 6 opened')
-        until(lambda: highlighted(editor_side), lambda row: row == '└─editor', 'window 6 highlighted')
+        until(lambda: highlighted(editor_side), lambda row: row == '[2] └─editor', 'window 6 highlighted')
 
         # cat has echo disabled. A complete line on screen proves the process,
         # not the tty line discipline, received the byte immediately after exit.
@@ -242,6 +244,70 @@ def smoke(socket):
                 tmux('wait-for', '-U', editor_lock)
         type_after_exit(b'\x0c', 'generic')
         type_after_exit(b'\x11o', 'prefix')
+
+        target_fmt = '#{session_id}:#{window_id}.#{pane_id}'
+        editor_target = prop(editor_pane, target_fmt)
+        solo_target = prop('beta:solo', target_fmt)
+
+        def client_target():
+            return tmux('list-clients', '-F', target_fmt)
+
+        def focus_for_jump(pane):
+            prefix(b'o')
+            until(client_target, lambda t: t.endswith('.' + pane), 'focus sidebar before shortcut')
+
+        def jump(key, target):
+            os.write(master, key)
+            until(client_target, lambda t: t == target, f'{key!r} switches to {target}')
+
+        focus_for_jump(editor_side)
+        jump(b'3', solo_target)  # session row opens its current work pane
+        focus_for_jump(legacy)
+        jump(b'2', editor_target)  # the hint is 2, not the window index 6
+        os.write(master, b'3 stays in the work pane\r')
+        until(lambda: capture(editor_pane).splitlines(), lambda lines: '3 stays in the work pane' in lines,
+              'unprefixed digit reaches the focused application')
+
+        tmux('set', '-g', '@sidebar-shortcuts', 'off')
+        reload_config()
+        until(lambda: capture(editor_side).splitlines(), lambda lines: '└─editor' in lines,
+              'reload hides hints without restarting the sidebar')
+        focus_for_jump(editor_side)
+        choose(editor_side, '└─editor', None)
+        until(lambda: highlighted(editor_side), lambda row: row == '└─editor', 'window row with hints off')
+        os.write(master, b'3j')
+        until(lambda: highlighted(editor_side), lambda row: row == '▾ beta', 'navigation with hints off')
+        assert client_target().endswith('.' + editor_side), 'disabled shortcut switched clients'
+        prefix(b'o')
+        until(client_target, lambda t: t == editor_target, 'exit sidebar with hints off')
+
+        tmux('set', '-g', '@sidebar-shortcuts', 'on')
+        tmux('bind-key', '-n', 'M-n', 'switch-client', '-t', solo_target)
+        reload_config()
+        extra_windows = [
+            tmux('new-window', '-dP', '-F', '#{window_id}', '-t', 'beta:', '-n', f'jump-{i:02}',
+                 '/bin/sleep', '120')
+            for i in range(1, 33)
+        ]
+        until(lambda: capture(editor_side).splitlines(),
+              lambda lines: {'[M-a] ├─jump-06', '[M-o] ├─jump-19'}.issubset(lines),
+              'skip Alt+n because tmux already handles it')
+        focus_for_jump(editor_side)
+        jump(b'\x1bn', solo_target)
+        focus_for_jump(legacy)
+        until(lambda: capture(legacy).splitlines(), lambda lines: '[M-a] ├─jump-06' in lines,
+              'shortcut hints refresh when entering the other session')
+        jump(b'\x1ba', prop(extra_windows[5], target_fmt))
+        jump_side = until(lambda: tree(extra_windows[5]), bool, 'sidebar at Alt shortcut target')
+        focus_for_jump(jump_side)
+        tmux('send-keys', '-t', jump_side, '-N', '60', 'Down')
+        until(lambda: capture(jump_side).splitlines(), lambda lines: '[/36] └─jump-32' in lines,
+              'numeric shortcut beyond the Alt keys')
+        jump(b'/36', prop(extra_windows[-1], target_fmt))
+        focus_for_jump(until(lambda: tree(extra_windows[-1]), bool, 'sidebar at numeric shortcut target'))
+        jump(b'2', editor_target)
+        for window in extra_windows:
+            tmux('kill-window', '-t', window)
 
         # Adapt only the stock Oh My Tmux binding. A different binding must
         # survive reload unchanged.
@@ -326,7 +392,7 @@ def smoke(socket):
 
         prefix(b'5')
         until(lambda: tmux('list-clients', '-F', '#{window_index}'), lambda n: n == '5', 'return to window 5')
-        until(lambda: highlighted(side), lambda row: row == '├─▾ work', 'window 5 highlighted after return')
+        until(lambda: highlighted(side), lambda row: row == '[1] ├─▾ work', 'window 5 highlighted after return')
         prefix(b'o')
         until(lambda: prop(main, '#{pane_id}'), lambda p: p == p1, 'return to work after window switch')
         geom = '#{pane_left},#{pane_top},#{pane_width},#{pane_height}'
@@ -428,13 +494,13 @@ def smoke(socket):
         prefix(b'o')
         until(lambda: prop(beta_win, '#{pane_id}'), lambda p: p == side, 'sidebar focused in beta')
         until(lambda: prop(side, '#{pane_title}'), lambda title: title == 'work-title', 'work title while browsing')
-        until(lambda: capture(side), lambda s: '└─' + work_tab in s.splitlines(), 'singleton uses work tab name')
+        until(lambda: capture(side), lambda s: '[4] └─' + work_tab in s.splitlines(), 'singleton uses work tab name')
         assert prop(side, '#{E:automatic-rename-format}') == work_tab
 
         for session, label in [('alpha', '▾ alpha'), ('beta', '└─' + work_tab)]:
             old = set(tmux('list-windows', '-t', session, '-F', '#{window_id}').splitlines())
             choose(side, label, None)
-            until(lambda: highlighted(side), lambda row: row == label, 'exact row before n')
+            until(lambda: highlighted(side), lambda row: row and row.endswith(label), 'exact row before n')
             os.write(master, b'n')
             until(lambda: tmux('list-clients', '-F', '#{session_name}'), lambda s: s == session, 'n switches session')
             win = tmux('list-clients', '-F', '#{window_id}')
@@ -476,7 +542,7 @@ def smoke(socket):
         confirm_close('▾ beta', 'session', beta, b'y')
         until(lambda: tmux('list-sessions', '-F', '#{session_id}').splitlines(), lambda ids: beta not in ids, 'selected session closed')
         assert tree(current) == side and prop(current, '#{session_name}') == name
-        print('PASS: sidebar navigation, singleton tab name, n creates window, N cancels or creates named session')
+        print('PASS: sidebar navigation and shortcuts, singleton tab name, n creates window, N cancels or creates named session')
     finally:
         subprocess.run([*base, 'kill-server'], env=ENV, stderr=subprocess.DEVNULL)
         if client:

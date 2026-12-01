@@ -26,6 +26,17 @@ case $action in
     notify) notify; exit 0 ;;
     reload)
         sh "$dir/keys.sh" "$socket"
+        # tmux handles root bindings before forwarding Alt keys to the tree.
+        meta_shortcuts=$(t list-keys -T root -F '#{key_string}' | LC_ALL=C awk '
+            /^M-[a-z]$/ { used[substr($0, 3)] = 1 }
+            END {
+                keys = "abcdefghijklmnopqrstuvwxyz"
+                for (i = 1; i <= length(keys); i++) {
+                    key = substr(keys, i, 1)
+                    if (!used[key]) printf "%s", key
+                }
+            }')
+        t set-option -g @sidebar-meta-shortcuts "$meta_shortcuts"
         work_name default -g
         if [ "$(t show-options -gv @sidebar-visibility-scope)" = window ]; then
             t set-option -gu @sidebar-server-hidden

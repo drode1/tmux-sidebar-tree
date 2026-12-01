@@ -12,7 +12,7 @@ Clone the release into a directory named `tmux-sidebar-tree`:
 
 ```sh
 mkdir -p "$HOME/.config/tmux/plugins"
-git clone --branch 0.1.10 https://github.com/drode1/-tmux-sidebar-tree.git \
+git clone --branch 0.1.12 https://github.com/drode1/tmux-sidebar-tree.git \
   "$HOME/.config/tmux/plugins/tmux-sidebar-tree"
 ```
 
@@ -24,6 +24,7 @@ set -g @sidebar-visibility-scope server
 set -g @sidebar-width-px 450
 set -g @sidebar-expand-windows on
 set -g @sidebar-expand-panes on
+set -g @sidebar-shortcuts on
 run-shell 'sh "$HOME/.config/tmux/plugins/tmux-sidebar-tree/sidebar.tmux" #{q:socket_path}'
 ```
 
@@ -44,6 +45,7 @@ The first load builds `sidebar-tree` locally. Later loads run `make` again, whic
 | `@sidebar-width-px` | `450` | Width in pixels, excluding the divider. The plugin rounds to whole columns and uses 8 px per column if tmux has no cell size. |
 | `@sidebar-expand-windows` | `on` | Expand each session to show its windows. |
 | `@sidebar-expand-panes` | `on` | Expand each window to show its panes. This also applies when you expand a session manually. |
+| `@sidebar-shortcuts` | `on` | Show and enable direct shortcuts for session and window rows. Set to `off` and reload the configuration to hide and disable them. |
 
 The expansion options set the initial state. After changing them, reload the configuration and reopen the tree. A window with one work pane has no pane rows: select the window itself. A window with two or more work panes lists them as children. The sidebar does not count as a work pane.
 
@@ -88,13 +90,16 @@ The tree viewer itself handles the following keys when focused. These are not tm
 | `→` or `l` | Expand a branch or move to its first child. |
 | `←` or `h` | Collapse a branch or move to its parent. |
 | `Enter` | Switch to the highlighted target. |
+| Shown shortcut, such as `[2]` or `[M-a]` | Switch directly to that session or window without pressing `Enter`. |
 | `n` | On a session or window row, create a window in that session and switch to it. |
 | `N` | Create a named session and switch to it. `Enter` confirms the name, `Ctrl-c` cancels. |
 | `r` | Refresh the tree. |
 
+Shortcuts work only while the sidebar has focus and need no tmux prefix. Press `0` through `9` for the first ten session or window rows in tree order, then `Alt+a` through `Alt+z`. The sidebar skips Alt keys that tmux already handles without a prefix. For a hint such as `[/36]`, press `/` and the digits shown. Rows inside collapsed sessions and individual pane rows do not count. The hints are not tmux window indexes.
+
 ## Releases
 
-Forgejo and the [GitHub mirror](https://github.com/drode1/-tmux-sidebar-tree/releases) publish releases after CI passes. A tag must be `X.Y.Z` and match `VERSION` at the tagged commit. A push to `main` also restores missing Forgejo releases for version tags in that branch's history. Existing releases and tags are left unchanged.
+Forgejo and the [GitHub mirror](https://github.com/drode1/tmux-sidebar-tree/releases) publish releases after CI passes. A tag must be `X.Y.Z` and match `VERSION` at the tagged commit. A push to `main` also restores missing Forgejo releases for version tags in that branch's history. Existing releases and tags are left unchanged.
 
 ## License
 

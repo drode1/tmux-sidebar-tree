@@ -30,20 +30,25 @@ struct pane {
 };
 struct row {
     struct key key;
-    size_t target, parent;
+    size_t target, parent, shortcut;
     bool branch, open, last, work_name;
 };
 struct fold { struct key key; bool open; };
 
-static const char *script, *self;
+/* Keep private codes clear of ncurses' extended terminfo keys. */
+enum { DIGIT_KEYS = 10, META_KEYS = 26, META_A = 0x1000 };
+
+static const char *script, *self, *meta_shortcuts;
 static char *socket_path, *data;
 static struct key source;
-static bool windows_open, panes_open;
+static bool windows_open, panes_open, shortcuts_enabled;
 static struct pane *panes;
 static struct row *rows;
 static struct fold *folds;
 static size_t npanes, nrows, nfolds, cursor, top;
 static size_t data_cap, pane_cap, row_cap, fold_cap;
+static size_t nshortcuts, direct_keys, jump_number;
+static int overflow_digits, jump_left;
 static int wake_pipe[2];
 static const size_t root = SIZE_MAX;
 static const char *error;
@@ -164,7 +169,9 @@ static bool snapshot(bool announce)
     }
     cmd[n++] = "display-message"; cmd[n++] = "-p"; cmd[n++] = "-t"; cmd[n++] = (char *)self;
     cmd[n++] = "#{session_id}\t#{window_id}\t#{?#{==:#{@sidebar-expand-windows},off},0,1}"
-               "\t#{?#{==:#{@sidebar-expand-panes},off},0,1}\t#{@sidebar-visit-session}\n"
+               "\t#{?#{==:#{@sidebar-expand-panes},off},0,1}"
+               "\t#{?#{==:#{@sidebar-shortcuts},on},1,0}\t#{@sidebar-meta-shortcuts}"
+               "\t#{@sidebar-visit-session}\n"
                COLOUR("b", "bg", "tree-mode-border-style") "\t"
                COLOUR("f", "fg", "tree-mode-border-style") "\t#{cf:themegreen}\t"
                COLOUR("f", "fg", "window-status-style") "\t#{cf:themelightgrey}\t"
@@ -206,12 +213,16 @@ static bool load(bool announce, long *visit_session)
     if (!snapshot(announce)) return false;
     char *save, *line = strtok_r(data, "\n", &save);
     char *f[10];
-    if (!line || !fields(line, f, 5)) return false;
+    if (!line || !fields(line, f, 7)) return false;
     source = (struct key){object_id(f[0], '$'), object_id(f[1], '@'), -1};
     if (source.s < 0 || source.w < 0) return false;
     windows_open = !strcmp(f[2], "1");
     panes_open = !strcmp(f[3], "1");
-    *visit_session = object_id(f[4], '$');
+    shortcuts_enabled = !strcmp(f[4], "1");
+    if (!shortcuts_enabled) jump_left = 0;
+    meta_shortcuts = f[5];
+    direct_keys = DIGIT_KEYS + strlen(meta_shortcuts);
+    *visit_session = object_id(f[6], '$');
     line = strtok_r(NULL, "\n", &save);
     if (!line || !fields(line, palette, NCOLOURS)) return false;
     while ((line = strtok_r(NULL, "\n", &save))) {
@@ -251,14 +262,17 @@ static size_t add(struct key key, size_t target, size_t parent, bool branch)
         open = i < nfolds ? folds[i].open : (key.w < 0 ? windows_open : panes_open);
     }
     rows = reserve(rows, &row_cap, nrows + 1, sizeof *rows);
-    rows[nrows] = (struct row){.key=key, .target=target, .parent=parent, .branch=branch, .open=open};
+    /* Pane rows share their window's slot. Only the window draws its hint. */
+    size_t shortcut = key.p < 0 ? nshortcuts++ : nshortcuts - 1;
+    rows[nrows] = (struct row){.key=key, .target=target, .parent=parent,
+                               .shortcut=shortcut, .branch=branch, .open=open};
     return nrows++;
 }
 
 /* list-panes -a emits each session's windows contiguously, even for linked windows. */
 static void build(struct key wanted, bool reveal_window)
 {
-    nrows = 0;
+    nrows = nshortcuts = 0;
     for (size_t s = 0; s < npanes;) {
         size_t end = s + 1, active = s;
         while (end < npanes && panes[end].key.s == panes[s].key.s) {
@@ -293,6 +307,9 @@ static void build(struct key wanted, bool reveal_window)
         }
         s = end;
     }
+    overflow_digits = 0;
+    if (nshortcuts > direct_keys)
+        for (size_t n = nshortcuts - 1; n; n /= 10) overflow_digits++;
     if (cursor >= nrows) cursor = nrows ? nrows - 1 : 0;
     /* On a disappearing/collapsed node, retain the closest visible ancestor. */
     for (size_t i = 0; i < nrows; i++) {
@@ -308,6 +325,7 @@ static void reload(bool announce)
     long visit_session;
     if (!load(announce, &visit_session)) {
         nrows = npanes = 0;
+        jump_left = 0;
         error = "tmux error";
         return;
     }
@@ -346,6 +364,18 @@ static int label(const char *s, int columns)
     return used;
 }
 
+static void paint_shortcut(const struct row *r, int width)
+{
+    char hint[sizeof(size_t) * CHAR_BIT + 4] = "";
+    if (r->key.p < 0) {
+        size_t i = r->shortcut;
+        if (i < DIGIT_KEYS) snprintf(hint, sizeof hint, "[%zu]", i);
+        else if (i < direct_keys) snprintf(hint, sizeof hint, "[M-%c]", meta_shortcuts[i - DIGIT_KEYS]);
+        else snprintf(hint, sizeof hint, "[/%0*zu]", overflow_digits, i);
+    }
+    printf("%-*.*s", width, width, hint);
+}
+
 static void paint(void)
 {
     /* Use absolute tmux cell coordinates: a font glyph must not shift the next row.
@@ -359,6 +389,11 @@ static void paint(void)
     }
     if (cursor < top) top = cursor;
     if (cursor - top >= (size_t)LINES) top = cursor - (size_t)LINES + 1;
+    int gutter = 0;
+    if (shortcuts_enabled) {
+        gutter = overflow_digits ? overflow_digits + 4 : nshortcuts > DIGIT_KEYS ? 6 : 4;
+        if (gutter > COLS) gutter = COLS;
+    }
     for (size_t i = top; i < nrows && i - top < (size_t)LINES; i++) {
         struct row r = rows[i];
         struct pane *p = &panes[r.target];
@@ -366,7 +401,8 @@ static void paint(void)
         printf("\033[%zu;1H\033[0m%s", i - top + 1, palette[BACKGROUND]);
         fputs(selected ? (*palette[SELECTED] ? palette[SELECTED] : "\033[7m") : palette[GUIDE], stdout);
         fputs("\033[2K", stdout);
-        int space = COLS;
+        if (gutter) paint_shortcut(&r, gutter);
+        int space = COLS - gutter;
         const char *window = r.work_name ? p->command : p->window;
         if (r.parent != root) {
             if (r.key.p >= 0)
@@ -421,6 +457,41 @@ static void activate(char *action, const char *failure)
     if (!succeeded(start(cmd, -1, -1))) error = failure;
 }
 
+static bool jump(int ch)
+{
+    if (!shortcuts_enabled) return false;
+    size_t slot;
+    if (ch == '/' && overflow_digits) {
+        jump_number = 0;
+        jump_left = overflow_digits;
+        return true;
+    }
+    if (ch >= '0' && ch <= '9') {
+        slot = (size_t)(ch - '0');
+        if (jump_left) {
+            jump_number = 10 * jump_number + slot;
+            if (--jump_left || jump_number < direct_keys) return true;
+            slot = jump_number;
+        }
+    } else {
+        jump_left = 0;
+        if (ch < META_A || ch >= META_A + META_KEYS) return false;
+        const char *key = strchr(meta_shortcuts, 'a' + ch - META_A);
+        if (!key) return true;
+        slot = DIGIT_KEYS + (size_t)(key - meta_shortcuts);
+    }
+    if (slot >= nshortcuts) return true;
+    size_t lo = 0, hi = nrows;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (rows[mid].shortcut < slot) lo = mid + 1;
+        else hi = mid;
+    }
+    cursor = lo; /* The first row with this slot is the session or window. */
+    activate("pick", "Pick failed");
+    return true;
+}
+
 static void confirm_close(struct key key)
 {
     char target[32];
@@ -434,6 +505,7 @@ static void confirm_close(struct key key)
 static void keypress(int ch)
 {
     error = NULL;
+    if (nrows && jump(ch)) return;
     if (ch == 'r') { reload(false); return; }
     if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) { activate("pick", "Pick failed"); return; }
     if (ch == 'n') { activate("new-window", "Window failed"); return; }
@@ -475,6 +547,14 @@ int main(int argc, char **argv)
     if (!setlocale(LC_CTYPE, "") || MB_CUR_MAX == 1) setlocale(LC_CTYPE, "en_US.UTF-8");
     initscr();
     cbreak(); noecho(); keypad(stdscr, TRUE); nodelay(stdscr, TRUE); curs_set(0);
+    for (int i = 0; i < META_KEYS; i++) {
+        char seq[] = {'\033', (char)('a' + i), '\0'};
+        if (define_key(seq, META_A + i) == ERR) {
+            endwin();
+            fputs("sidebar-tree: cannot register Meta keys\n", stderr);
+            return 1;
+        }
+    }
     refresh();
     if (!subscribe()) { endwin(); perror("sidebar-tree: signals"); return 1; }
     reload(true);
