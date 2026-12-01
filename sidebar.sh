@@ -22,14 +22,6 @@ notify() {
     done
 }
 
-fit_width() {
-    # resize-pane -x would cancel native zoom. Check in the same queue as
-    # the resize so a zoom or pane close cannot invalidate the decision.
-    t if-shell -F -t "$tree" \
-        "#{&&:#{==:#{window_id},$window},#{&&:#{==:#{window_zoomed_flag},0},#{&&:#{!=:#{window_panes},1},#{!=:#{pane_width},$width}}}}" \
-        "resize-pane -t $tree -x $width"
-}
-
 case $action in
     notify) notify; exit 0 ;;
     reload)
@@ -65,7 +57,8 @@ window=$3
 if [ "$action" = visit ]; then
     case $(t display -pt "$window" '#{@sidebar-auto}:#{P:#{?@sidebar-ready,1,}}') in
         on:) action=auto ;;              # Нет готовой панели: проверить под блокировкой.
-        *) notify; exit 0 ;;             # Для подсветки готового дерева layout не нужен.
+        *:1) notify; action=fit ;;
+        *) notify; exit 0 ;;
     esac
 fi
 if [ "$action" = close ]; then
@@ -145,7 +138,7 @@ lock="sidebar-$window"
 t wait-for -L "$lock"
 trap 't wait-for -U "$lock"' EXIT
 
-if [ "$action" = resize ]; then sh "$dir/view.sh" resize "$socket" "$window"; exit; fi
+if [ "$action" = fit ]; then sh "$dir/view.sh" fit "$socket" "$window"; exit; fi
 if [ "$action" = restore ]; then
     sh "$dir/view.sh" restore "$socket" "$window"
     t select-pane -t "$4"
@@ -199,33 +192,24 @@ if [ "$action" = auto ]; then
         server:1:*|window:*:1) exit 0 ;;
     esac
 fi
-case $action in
-    update|fit) [ -n "$tree" ] && [ -n "$work" ] || exit 0 ;;
-esac
+[ "$action" != update ] || [ -n "$tree" ] || exit 0
 
-read -r px cell columns <<EOF
-$(t display -pt "$window" '#{@sidebar-width-px} #{?window_cell_width,#{window_cell_width},8} #{window_width}')
-EOF
-case $px in ''|0|*[!0-9]*) t display-message 'Sidebar: @sidebar-width-px must be a positive integer'; exit 1 ;; esac
-case $cell in ''|0) cell=8 ;; esac
-width=$(( (px + cell / 2) / cell ))
-[ "$width" -ge 1 ] || width=1
-[ "$width" -lt "$((columns - 1))" ] || width=$((columns - 2))
-[ "$width" -ge 1 ] || exit 0
-if [ "$action" = fit ]; then fit_width; exit; fi
-
-if [ ! -x "$dir/sidebar-tree" ]; then
-    t display-message "Sidebar: выполните make -C '$dir'"
-    exit 1
-fi
-if [ -z "$tree" ]; then
-    work_name window -t "$window"
-    tree=$(t split-window -bdhf -l "$width" -t "$window" -P -F '#{pane_id}' '')
-    t set-option -p -t "$tree" @sidebar-tree tree \; set-option -wu -t "$window" @sidebar-hidden
-fi
-# Пустая pane сначала получает маркер, только потом запускается UI.
-# Это также переводит старый choose-tree в новый просмотрщик без смены ID.
-if [ -z "$(t display -pt "$tree" '#{pane_pid}')" ]; then
+if [ -z "$tree" ] || [ -z "$(t display -pt "$tree" '#{pane_pid}')" ]; then
+    if [ ! -x "$dir/sidebar-tree" ]; then
+        t display-message "Sidebar: выполните make -C '$dir'"
+        exit 1
+    fi
+    if [ -z "$tree" ]; then
+        if ! width=$(sh "$dir/view.sh" width "$socket" "$window"); then
+            t display-message 'Sidebar: @sidebar-width-px must be a positive integer'
+            exit 1
+        fi
+        [ "$width" -gt 0 ] || exit 0
+        work_name window -t "$window"
+        tree=$(t split-window -bdhf -l "$width" -t "$window" -P -F '#{pane_id}' '')
+        t set-option -p -t "$tree" @sidebar-tree tree \; set-option -wu -t "$window" @sidebar-hidden
+    fi
+    # Сначала ставим маркер, затем запускаем UI в новой или старой пустой pane.
     t respawn-pane -k -t "$tree" "$dir/sidebar-tree" "$0"
 fi
 case $action in
@@ -234,9 +218,8 @@ case $action in
         if [ "$active" = 1 ]; then
             t select-pane -t "$tree" -T '#{P:#{?pane_last,#{pane_title},}}'
         fi
-        fit_width ;;
+        sh "$dir/view.sh" fit "$socket" "$window" ;;
     pick)
-        sh "$dir/view.sh" show "$socket" "$window" "$chosen"
-        t switch-client -c "$client" -t "$target" ;;
+        sh "$dir/view.sh" pick "$socket" "$window" "$chosen" "$session" "$client" ;;
     toggle|focus|open) t select-pane -t "$tree" ;;
 esac

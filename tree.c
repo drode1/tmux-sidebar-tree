@@ -319,7 +319,7 @@ static void build(struct key wanted, bool reveal_window)
     }
 }
 
-static void reload(bool announce)
+static void reload(bool announce, bool follow_visit)
 {
     struct key wanted = nrows ? rows[cursor].key : (struct key){-1, -1, -1};
     long visit_session;
@@ -330,8 +330,9 @@ static void reload(bool announce)
         return;
     }
     error = NULL;
-    if (visit_session >= 0) wanted = (struct key){visit_session, source.w, -1};
-    build(wanted.s < 0 ? source : wanted, visit_session >= 0);
+    bool reveal = follow_visit && visit_session >= 0;
+    if (reveal) wanted = (struct key){visit_session, source.w, -1};
+    build(wanted.s < 0 ? source : wanted, reveal);
 }
 
 static void toggle(struct row r)
@@ -438,14 +439,14 @@ static void paint(void)
 
 static void activate(char *action, const char *failure)
 {
-    if (!nrows) { reload(false); return; }
+    if (!nrows) { reload(false, true); return; }
     struct key selected = rows[cursor].key;
     char from[32], sid[32], wid[32], pid[32];
     char *cmd[] = {"sh", (char *)script, action, socket_path, from, sid, NULL, NULL, NULL};
     if (!strcmp(action, "pick")) {
-        /* Only Enter needs a current working pane. n uses the session of the
-           displayed row, even if its window or active pane has since changed. */
-        reload(false);
+        /* Verify the choice against a fresh snapshot without moving the
+           cursor to a visit that arrived after the key was pressed. */
+        reload(false, false);
         if (!nrows || !same(selected, rows[cursor].key)) return;
         struct key k = panes[rows[cursor].target].key;
         snprintf(wid, sizeof wid, "@%ld", k.w);
@@ -506,7 +507,7 @@ static void keypress(int ch)
 {
     error = NULL;
     if (nrows && jump(ch)) return;
-    if (ch == 'r') { reload(false); return; }
+    if (ch == 'r') { reload(false, true); return; }
     if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) { activate("pick", "Pick failed"); return; }
     if (ch == 'n') { activate("new-window", "Window failed"); return; }
     if (ch == 'N') { activate("new-session", "Session failed"); return; }
@@ -557,7 +558,7 @@ int main(int argc, char **argv)
     }
     refresh();
     if (!subscribe()) { endwin(); perror("sidebar-tree: signals"); return 1; }
-    reload(true);
+    reload(true, true);
     paint();
     struct pollfd fds[] = {{STDIN_FILENO, POLLIN, 0}, {wake_pipe[0], POLLIN, 0}};
     for (;;) {
@@ -574,7 +575,7 @@ int main(int argc, char **argv)
             struct winsize size;
             if (ioctl(STDIN_FILENO, TIOCGWINSZ, &size) == 0 && size.ws_row && size.ws_col &&
                 (size.ws_row != LINES || size.ws_col != COLS)) resizeterm(size.ws_row, size.ws_col);
-            reload(false);
+            reload(false, true);
             paint();
         }
     }

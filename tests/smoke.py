@@ -1,10 +1,12 @@
 """Integration test: isolated tmux socket and a real attached terminal. Build with make first."""
 
 import fcntl
+import json
 import os
 from pathlib import Path
 import pty
 import re
+import signal
 import struct
 import subprocess
 import tempfile
@@ -307,6 +309,8 @@ def smoke(socket):
               'numeric shortcut beyond the Alt keys')
         jump(b'/36', prop(extra_windows[-1], target_fmt))
         focus_for_jump(until(lambda: tree(extra_windows[-1]), bool, 'sidebar at numeric shortcut target'))
+        # A pending visit must not replace the next explicit choice.
+        tmux('set', '-wF', '-t', extra_windows[-1], '@sidebar-visit-session', '#{session_id}')
         jump(b'2', editor_target)
         for window in extra_windows:
             tmux('kill-window', '-t', window)
@@ -609,11 +613,8 @@ def smoke(socket):
         tmux('select-window', '-t', session + ':' + current)
 
         def sidebar_fits(columns):
-            def widths():
-                return tuple(map(int, prop(side, '#{window_width} #{?window_cell_width,#{window_cell_width},8} '
-                                                 '#{pane_width}').split()))
-
-            until(widths, lambda size: size[0] == columns and size[2] == (450 + size[1] // 2) // size[1],
+            until(lambda: prop(side, '#{window_width} #{pane_width}'),
+                  lambda size: size == f'{columns} 45',
                   'sidebar width in the resized window')
 
         sidebar_fits(155)
@@ -625,6 +626,50 @@ def smoke(socket):
               lambda s: s == '120 1', 'window resizes without losing native zoom')
         tmux('resize-pane', '-Z', '-t', work)
         sidebar_fits(120)
+
+        # Enter a detached, narrower session with an existing sidebar and two
+        # work panes. The first frame must already use the new terminal geometry.
+        preview, win, behind = tmux('new-session', '-dP', '-F', '#{session_id} #{window_id} #{pane_id}',
+                                    '-x', '80', '-y', '24', '-s', 'preview', '-n', 'display',
+                                    '/bin/sh', '-c', 'printf "UNDER_PREVIEW\\n"; exec /bin/sleep 120').split()
+        front = tmux('split-window', '-hP', '-F', '#{pane_id}', '-t', win,
+                     '/bin/sh', '-c', 'printf "FRONT_PREVIEW\\n"; exec /bin/sleep 120')
+        tmux('set', '-t', preview, 'status', '2')
+        tmux('set', '-w', '-t', win, 'pane-border-status', 'top')
+        tmux('set', '-w', '-t', win, 'pane-scrollbars', 'on')
+        subprocess.run(['sh', str(ROOT / 'sidebar.sh'), 'auto', socket, win], env=ENV, check=True, timeout=4)
+        preview_side = until(lambda: tree(win), bool, 'sidebar ready in detached session')
+        tmux('set-hook', '-g', 'client-session-changed[smoke]',
+             "set-option -gF @test-enter-layout '#{window_layout}'")
+        prefix(b'o')
+        until(lambda: prop(current, '#{pane_id}'), lambda p: p == side, 'focus tree for preview')
+        start = len(output)
+        choose(side, '▾ preview')
+        until(client_target, lambda target: target == f'{preview}:{win}.{front}', 'switch to preview session')
+        until(lambda: b'FRONT_PREVIEW' in output[start:], bool, 'front pane shown in the PTY')
+        assert b'UNDER_PREVIEW' not in output[start:], 'the PTY displayed the covered pane'
+
+        def layout_geometry(layout):
+            root = json.loads(layout)['L']
+            panes = {p['I']: tuple(p[k] for k in ('x', 'y', 'w', 'h')) for p in root['c']}
+            return root['w'], root['h'], panes[preview_side], panes[behind], panes[front]
+
+        assert layout_geometry(tmux('show', '-gv', '@test-enter-layout')) == (
+            155, 30, (0, 0, 45, 30), (46, 0, 109, 30), (46, 1, 108, 28),
+        ), 'entering the session drew the layout at its old size'
+
+        # A geometry update must fit the divider and overlay together. No
+        # layout with the corrected divider may still show the old work area.
+        tmux('set-hook', '-g', 'window-layout-changed[smoke]',
+             "set-option -agF @test-fit-layout '#{window_layout}|'")
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 37, 180, 2160, 592))
+        client.send_signal(signal.SIGWINCH)
+        expected = (180, 35, (0, 0, 38, 35), (39, 0, 141, 35), (39, 1, 140, 33))
+        until(lambda: layout_geometry(prop(win, '#{window_layout}')), lambda value: value == expected,
+              'tree and work area fitted to the resized terminal')
+        updates = [layout_geometry(layout) for layout in tmux('show', '-gv', '@test-fit-layout').split('|') if layout]
+        assert [layout for layout in updates if layout[2][2] == 38] == [expected]
+        assert client_target() == f'{preview}:{win}.{front}'
         print('PASS: sidebar navigation and shortcuts, singleton tab name, n creates window, N cancels or creates named session')
     finally:
         subprocess.run([*base, 'kill-server'], env=ENV, stderr=subprocess.DEVNULL)
