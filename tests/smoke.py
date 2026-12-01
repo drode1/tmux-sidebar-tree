@@ -576,6 +576,47 @@ def smoke(socket):
         confirm_close('▾ beta', 'session', beta, b'y')
         until(lambda: tmux('list-sessions', '-F', '#{session_id}').splitlines(), lambda ids: beta not in ids, 'selected session closed')
         assert tree(current) == side and prop(current, '#{session_name}') == name
+
+        # Closing the only work pane must close its session and detach the TTY.
+        # Reattach to a different window, then visit the surviving sidebar
+        # with more columns and a different cell size.
+        session = prop(current, '#{session_id}')
+        other = tmux('new-window', '-dP', '-F', '#{window_id}', '-t', session + ':')
+        work = next(p for p in tmux('list-panes', '-t', current, '-F', '#{pane_id}').splitlines() if p != side)
+        tmux('select-pane', '-t', work)
+        tmux('set', '-w', '-t', current, 'aggressive-resize', 'on')
+        tmux('set', '-g', 'detach-on-destroy', 'on')
+        closing, last = tmux('new-session', '-dP', '-F', '#{session_id} #{pane_id}',
+                             '-s', 'closing', '/bin/sh').split()
+        tmux('switch-client', '-t', closing)
+        until(lambda: tree(closing), bool, 'sidebar in closing session')
+        tmux('send-keys', '-t', last, 'exit', 'Enter')
+        assert client.wait(timeout=3) == 0
+        assert closing not in tmux('list-sessions', '-F', '#{session_id}').splitlines()
+
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 32, 155, 1550, 512))
+        client = subprocess.Popen([*base, 'attach-session', '-t', session + ':' + other], env=ENV,
+                                  stdin=slave, stdout=slave, stderr=slave)
+        until(lambda: tmux('list-clients', '-F', '#{window_id}'), lambda w: w == other, 'reattach in another window')
+        tmux('select-window', '-t', session + ':' + current)
+
+        def sidebar_fits(columns):
+            def widths():
+                return tuple(map(int, prop(side, '#{window_width} #{?window_cell_width,#{window_cell_width},8} '
+                                                 '#{pane_width}').split()))
+
+            until(widths, lambda size: size[0] == columns and size[2] == (450 + size[1] // 2) // size[1],
+                  'sidebar width in the resized window')
+
+        sidebar_fits(155)
+        assert tree(current) == side and prop(current, '#{pane_id}') == work
+
+        # Native zoom defers the width adjustment until the tiled layout is visible.
+        tmux('resize-pane', '-Z', '-t', work, ';', 'resize-window', '-x', '120', '-t', current)
+        until(lambda: prop(current, '#{window_width} #{window_zoomed_flag}'),
+              lambda s: s == '120 1', 'window resizes without losing native zoom')
+        tmux('resize-pane', '-Z', '-t', work)
+        sidebar_fits(120)
         print('PASS: sidebar navigation and shortcuts, singleton tab name, n creates window, N cancels or creates named session')
     finally:
         subprocess.run([*base, 'kill-server'], env=ENV, stderr=subprocess.DEVNULL)

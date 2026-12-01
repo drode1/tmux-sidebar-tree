@@ -22,6 +22,14 @@ notify() {
     done
 }
 
+fit_width() {
+    # resize-pane -x would cancel native zoom. Check in the same queue as
+    # the resize so a zoom or pane close cannot invalidate the decision.
+    t if-shell -F -t "$tree" \
+        "#{&&:#{==:#{window_id},$window},#{&&:#{==:#{window_zoomed_flag},0},#{&&:#{!=:#{window_panes},1},#{!=:#{pane_width},$width}}}}" \
+        "resize-pane -t $tree -x $width"
+}
+
 case $action in
     notify) notify; exit 0 ;;
     reload)
@@ -191,7 +199,9 @@ if [ "$action" = auto ]; then
         server:1:*|window:*:1) exit 0 ;;
     esac
 fi
-[ "$action" != update ] || [ -n "$tree" ] || exit 0
+case $action in
+    update|fit) [ -n "$tree" ] && [ -n "$work" ] || exit 0 ;;
+esac
 
 read -r px cell columns <<EOF
 $(t display -pt "$window" '#{@sidebar-width-px} #{?window_cell_width,#{window_cell_width},8} #{window_width}')
@@ -202,6 +212,7 @@ width=$(( (px + cell / 2) / cell ))
 [ "$width" -ge 1 ] || width=1
 [ "$width" -lt "$((columns - 1))" ] || width=$((columns - 2))
 [ "$width" -ge 1 ] || exit 0
+if [ "$action" = fit ]; then fit_width; exit; fi
 
 if [ ! -x "$dir/sidebar-tree" ]; then
     t display-message "Sidebar: выполните make -C '$dir'"
@@ -223,10 +234,7 @@ case $action in
         if [ "$active" = 1 ]; then
             t select-pane -t "$tree" -T '#{P:#{?pane_last,#{pane_title},}}'
         fi
-        if [ "$(t display -pt "$tree" '#{pane_width}')" != "$width" ]; then
-            t resize-pane -t "$tree" -x "$width"
-            sh "$dir/view.sh" resize "$socket" "$window"
-        fi ;;
+        fit_width ;;
     pick)
         sh "$dir/view.sh" show "$socket" "$window" "$chosen"
         t switch-client -c "$client" -t "$target" ;;
