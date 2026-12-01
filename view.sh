@@ -31,6 +31,14 @@ exit 0 if $action ne 'show' && !$shown;
 die "sidebar: window has a modal pane\n" if $modal && $action eq 'show';
 my %index = reverse ($signature =~ /(\d+):(%\d+)\|/g);
 my @ids = sort { $index{$a} <=> $index{$b} } keys %index;
+my @work = grep { $_ ne $tree } @ids;
+if ($action eq 'show') {
+    die "sidebar: pane or sidebar no longer in $win\n" unless $tree && exists $index{$pick} && $pick ne $tree;
+    die "sidebar: window is too narrow\n" unless $w >= 3;
+    # A single work pane already fills the work area. Saving a view here
+    # would make the layout hook rearrange the user's next split.
+    exit 0 if @work == 1 && !$shown && !$zoom;
+}
 my $current = $json->decode($live);
 my $original = $saved ? $json->decode($saved) : $current;
 
@@ -43,7 +51,6 @@ my @old = sort { $a->{i} <=> $b->{i} } leaves($original->{L});
 my $same = join(',', @ids) eq join(',', map { $_->{I} } @old);
 my %cells = map { $_->{I} => $_ } leaves($current->{L});
 my $left = $tree && $cells{$tree} ? min(max(1, $cells{$tree}{w}), max(1, $w-2)) : 0;
-my @work = grep { $_ ne $tree } @ids;
 
 sub cell {
     my ($id, $w, $h, $x, $y) = @_;
@@ -121,17 +128,17 @@ sub layout {
     my ($l) = @_;
     push @cmd, "select-layout -t $win ".quote_arg($json->encode($l));
 }
-if ($action eq 'show') {
-    die "sidebar: pane or sidebar no longer in $win\n" unless $left && exists $index{$pick} && $pick ne $tree;
-    die "sidebar: window is too narrow\n" unless $w >= 3;
+if ($action eq 'show' && @work > 1) {
     # Сохраняем исходный layout только один раз, не при каждом переключении.
     option('@sidebar-view-layout', $json->encode($same ? $original : normal_layout())) if !$shown || !$same;
     layout(view_layout($pick,$pick));
     option('@sidebar-view-pane',$pick);
-} elsif ($action eq 'restore' || !$same || !$left || !exists $index{$shown}) {
+} elsif ($action ne 'resize' || !$same || !$left || !exists $index{$shown}) {
     layout($same ? $original : normal_layout());
-    option('@sidebar-view-layout',undef);
-    option('@sidebar-view-pane',undef);
+    if ($shown) {
+        option('@sidebar-view-layout',undef);
+        option('@sidebar-view-pane',undef);
+    }
 } else {
     exit 0 if $zoom || $modal || $w < 3;
     my $wanted = view_layout($shown, $focus eq $tree ? $tree : $shown);

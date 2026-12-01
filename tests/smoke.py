@@ -334,10 +334,18 @@ def smoke(socket):
 
         # Three work panes in one row. The stock Oh My Tmux binding must
         # navigate too, and prefix-o makes the rightmost pane the last pane.
-        middle = tmux('split-window', '-hP', '-F', '#{pane_id}', '-t', editor_pane, '/bin/sleep', '120')
-        right = tmux('split-window', '-hP', '-F', '#{pane_id}', '-t', middle, '/bin/sleep', '120')
+        # Let any queued zoom restore finish between the two direction keys.
+        # Visiting a singleton in the tree must not change the split layout.
+        tmux('wait-for', '-L', editor_lock)
+        try:
+            middle = tmux('split-window', '-hP', '-F', '#{pane_id}', '-t', editor_pane, '/bin/sleep', '120')
+            right = tmux('split-window', '-hP', '-F', '#{pane_id}', '-t', middle, '/bin/sleep', '120')
+            os.write(master, b'\x08')
+            until(lambda: prop('alpha:6', '#{pane_id}'), lambda p: p == middle, 'Ctrl-h selects the adjacent work pane')
+        finally:
+            tmux('wait-for', '-U', editor_lock)
+        until(lambda: prop(editor_pane, '#{@sidebar-view-pane}'), lambda p: not p, 'layout settled after split')
         for keys, pane, label in (
-            (b'\x08', middle, 'Ctrl-h selects the adjacent work pane'),
             (b'\x0c', right, 'Ctrl-l selects the adjacent work pane'),
             (b'\x11o', editor_side, 'prefix-o still focuses the tree directly'),
             (b'\x0c', editor_pane, 'Ctrl-l selects the pane beside the tree, not the last pane'),
